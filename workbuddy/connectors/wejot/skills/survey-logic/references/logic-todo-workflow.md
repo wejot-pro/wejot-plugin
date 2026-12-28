@@ -1,8 +1,8 @@
-# Questionnaire Logic TODO Workflow
+# Survey Logic TODO Workflow
 
 ## 1. TODO is execution memory
 
-The logic TODO records the questionnaire logic in the source requirements that needs runtime execution, plus current implementation progress. Its header should keep `scope` and `complexity`; the body is not a machine protocol and requires no fixed IDs, fields, tables, path, or wording.
+The logic TODO records the survey logic in the source requirements that needs runtime execution, plus current implementation progress. Its header should keep `scope` and `complexity`; the body is not a machine protocol and requires no fixed IDs, fields, tables, path, or wording.
 
 On first creation, delegate an independent sub-agent to read the source requirements in full and write the TODO in a host-selected location. The implementing agent reads the list and starts building the form; it does not re-scan the source to generate a second list.
 
@@ -17,7 +17,7 @@ You may use checkboxes, plain lists, tables, or grouped headings. After implemen
 
 ## 2. Continue from existing progress each round
 
-When the TODO is non-empty, read it first, then check the existing HTML, JSON, and `survey-ui.js`. When questionnaire artifacts exist, only fix or continue current items; don't re-parse the source, rebuild question UUIDs, or overwrite already-correct logic.
+When the TODO is non-empty, read it first, then check the existing HTML, JSON, and `survey-ui.js`. When survey artifacts exist, only fix or continue current items; don't re-parse the source, rebuild question UUIDs, or overwrite already-correct logic.
 
 When the user says "continue" or "OK, continue", continue from the first unfinished group. After finishing a group, update the same logic TODO, produce a new previewable version, then ask the user to confirm the effect.
 
@@ -44,7 +44,7 @@ When "bringing a previous question's selected items into a later question", firs
 
 The implementation order is fixed: compute valid sources and candidates → install candidates → write or clear the derived answer → update visibility.
 
-When the requirement also asks to "merge fully synonymous items", first build a source-item → canonical-candidate mapping table in the TODO, then implement the runtime logic. The mapping table must contain at least a stable `sourceKey`, a stable `canonicalKey`, `schemaLabel`, and the display `label`; without evidence of synonymy, use one-to-one mapping, don't guess by keywords or question numbers. At runtime, merge by `canonicalKey` first, then hand each canonical candidate's `value` to `setQuestionItems`, and keep the source keys in `source`/`meta` so answers and exposure records remain traceable. This flow applies to options, matrix rows, and GENERIC items; it is not tied to a specific questionnaire or question number.
+When the requirement also asks to "merge fully synonymous items", first build a source-item → canonical-candidate mapping table in the TODO, then implement the runtime logic. The mapping table must contain at least a stable `sourceKey`, a stable `canonicalKey`, `schemaLabel`, and the display `label`; without evidence of synonymy, use one-to-one mapping, don't guess by keywords or question numbers. At runtime, merge by `canonicalKey` first, then hand each canonical candidate's `value` to `setQuestionItems`, and keep the source keys in `source`/`meta` so answers and exposure records remain traceable. This flow applies to options, matrix rows, and GENERIC items; it is not tied to a specific survey or question number.
 
 ### Derived answers
 
@@ -60,7 +60,7 @@ When the target question may switch between auto-filled and user-filled, disting
 - Standard-mode show/hide uses `SurveyRuntime.setLogicQuestionVisibility`;
 - multi-select mutual exclusion uses `SurveyRuntime.setCheckboxOptionExclusivity`;
 - whether hidden questions keep or submit answers follows the user's original requirement;
-- "end the questionnaire" and "hide later questions" are different effects and must not replace each other.
+- "end the survey" and "hide later questions" are different effects and must not replace each other.
 
 ## 4. Completion and confirmation
 

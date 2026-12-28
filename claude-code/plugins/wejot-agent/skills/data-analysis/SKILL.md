@@ -7,7 +7,7 @@ description: Analyze authorized survey or tabular data through a gated four-phas
 
 Use this skill for statistics, comparisons, charts, insights, dashboards, scoring, or reports based on survey responses or uploaded tabular data.
 
-- For WeJot responses, use `survey-data-fetch` first unless the user supplied an authorized current export.
+- For WeJot responses, use `survey-data-fetch` first unless the user supplied an authorized current export. Use only the actual returned response files and matching question schema, together with their survey code, version, filters, and snapshot. Keep historical versions and different surveys separate, and never treat a preview as a full export.
 - For data-quality review, exclusions, invalid responses, deduplication, or cleaning, use `data-cleaning` before treating the analysis population as final.
 - For systematic coding of open text, use `text-analysis`.
 - Survey authoring collects answers; post-hoc weighting, scoring, risk grading, and analytical reports belong here rather than in questionnaire JavaScript unless respondents must see an immediate in-form result.
@@ -33,6 +33,8 @@ Maintain a durable artifact index or manifest that records each generated artifa
 
 Stop if the data is empty, stale for the requested decision, structurally incompatible, unauthorized, or insufficient for the requested inference. Never fabricate replacement rows or silently substitute an older dataset.
 
+If there is no attachment data and authorized retrieval still yields no analyzable data, ask the user how to proceed among concrete options such as uploading a file, using the current survey's responses, waiting for collection, or providing another source. Do not inspect unrelated workspace files.
+
 ## 2. Plan — hard gate
 
 Read the profile and any user-supplied framework, scoring rubric, metric definition, or report structure. Treat an explicit framework as authoritative; report unsupported fields and resolve conflicts instead of silently dropping criteria.
@@ -50,7 +52,7 @@ Write a durable machine-readable analysis plan before computation. For every top
 
 Read the written plan back and verify that its topic count, outputs, and objectives agree. Computation is blocked until this read-back succeeds.
 
-Estimate scale at this point. A small coherent plan may run in one or two deterministic batches. When there are many topics, multiple data sources or groups, repeated analyses, or more work than one context can reliably verify, partition the plan and use independent workers in parallel when the host supports them. Otherwise process the same bounded partitions sequentially. Do not prescribe a proprietary worker type.
+Estimate scale at this point. A coherent plan with no more than six result artifacts may run in one or two deterministic batches. When there are more than six topics, multiple data sources or groups, repeated analyses, or more work than one context can reliably verify, partition the plan and use independent workers in parallel when the host supports them. Otherwise process the same bounded partitions sequentially. Do not prescribe a proprietary worker type.
 
 ## 3. Compute
 
@@ -63,7 +65,7 @@ Use the normalized data and the confirmed plan as the only computation scope.
 - Update the artifact index after successful writes.
 - Never put raw source rows into a worker prompt when a bounded data reference or partition can be used instead.
 
-For partitioned work, validate every partition's output schema, source coverage, and identifiers before merging. Retry only the failed partition; after repeated failure, fall back to a smaller deterministic computation or report the unsupported topic. Do not silently omit it.
+For partitioned work, validate every partition's output schema, source coverage, and identifiers before merging. Retry only the failed partition; after two consecutive failures, fall back to a smaller deterministic computation or report the unsupported topic. Do not silently omit it.
 
 Before narration, verify totals, subgroup reconciliation, weighted versus unweighted distinctions, missing-value handling, duplicate identifiers, impossible values, scale direction, and denominator consistency. Recalculate aggregates from structured outputs rather than adding prose estimates.
 
@@ -71,7 +73,7 @@ Before narration, verify totals, subgroup reconciliation, weighted versus unweig
 
 Read the artifact index and structured result artifacts; do not rely on remembered console output or prior-chat numbers.
 
-State findings, caveats, and decision implications directly. Choose prose, tables, charts, or a report according to the relationship being explained and what the host can reliably render. Use the smallest visualization that materially improves understanding.
+State findings, caveats, and decision implications directly; do not narrate what you are about to do. Choose prose, tables, charts, or a report according to the relationship being explained and what the host can reliably render. Use the smallest visualization that materially improves understanding.
 
 Every narrative number must be traceable to a result artifact or source field. State denominators for percentages and disclose sampling, filtering, exclusions, weighting, and missingness. Distinguish:
 

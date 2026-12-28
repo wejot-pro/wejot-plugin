@@ -101,8 +101,9 @@ def _warn_for_question_code_ref(
         _append_unique(
             warns,
             seen,
-            f"{context} 中 {code} 不是有效题 code（勿用 Q1_opt_1 格式）；"
-            f"应写题 code（如 Q1），单选/多选按选项给分请用 sum 模式的 scoring.mapping（如 \"Q1\": {{\"1\": 10, \"2\": 0}}）",
+            f"{context}: {code} is not a valid question code (do not use the Q1_opt_1 format); "
+            f"use question codes (e.g. Q1). To score single/multiple-choice by option, use "
+            f"sum-mode scoring.mapping (e.g. \"Q1\": {{\"1\": 10, \"2\": 0}})",
         )
         return
     if code not in all_codes:
@@ -111,14 +112,14 @@ def _warn_for_question_code_ref(
         _append_unique(
             warns,
             seen,
-            f"{context} 引用了卷面不存在的题 code {code}（当前题为 {sample}{suffix}）",
+            f"{context} references a question code that does not exist in the survey {code} (the current question is {sample}{suffix}）",
         )
         return
     if code not in scorable_set:
         _append_unique(
             warns,
             seen,
-            f"{context} 引用了不可自动记分的题 {code}（如 TEXTAREA/UPLOAD 或 excludeQuestionCodes），该题不参与 eval_result 计分",
+            f"{context} references a question that cannot be auto-scored {code} (e.g. TEXTAREA/UPLOAD or excludeQuestionCodes); that question does not participate in eval_result scoring",
         )
 
 
@@ -167,7 +168,7 @@ def check_unscorable_warnings(config: dict, questions: list[QuestionMeta], scora
         _append_unique(
             warns,
             seen,
-            "以下题目默认不参与自动计分（答案仍正常提交）：" + ", ".join(unscorable),
+            "The following questions do not participate in auto-scoring by default (answers are still submitted normally): " + ", ".join(unscorable),
         )
 
     return warns

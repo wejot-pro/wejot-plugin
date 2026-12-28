@@ -2,7 +2,7 @@
 
 WeJot 面向 Codex、Claude Code 与 WorkBuddy/CodeBuddy 的公开插件分发仓库。
 
-插件提供问卷研究设计、问卷和 AI 访谈创建与修改、逻辑与专用题型、答卷数据获取、数据清洗、统计分析和文本分析等 Skills，并通过 WeJot 远程 MCP 服务完成账号授权与业务操作。
+插件提供问卷研究设计、问卷与 AI 访谈创建和修改、逻辑与专用题型、答卷数据获取、数据清洗、统计分析和文本分析，以及问卷设置、红包、普通投放物料和资源搜索等 Skills，并通过 WeJot 远程 MCP 服务完成账号授权与业务操作。
 
 ## 仓库内容
 
@@ -15,6 +15,10 @@ claude-code/plugins/wejot-agent/              Claude Code 插件包
 workbuddy/plugins/wejot-agent/                WorkBuddy 普通插件包
 workbuddy/connectors/wejot/                   WorkBuddy Connector 提交包
 ```
+
+## 连接方式
+
+三宿主插件通过 Streamable HTTP 连接 WeJot MCP，并由宿主使用原生 OAuth 完成登录、授权和令牌刷新。当前仓库中的公开测试包指向 WeJot 测试环境；插件不携带用户令牌、API Key 或 Cookie。
 
 ## 安全
 

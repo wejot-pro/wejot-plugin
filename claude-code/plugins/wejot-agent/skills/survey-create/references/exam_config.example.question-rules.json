@@ -1,0 +1,51 @@
+{
+  "intro": {
+    "title": "Knowledge exam"
+  },
+  "display": {
+    "layout": "scroll",
+    "showResultToUser": true
+  },
+  "scoring": {
+    "model": "questionRules",
+    "questions": {
+      "Q1": {
+        "method": "exactMatch",
+        "correctOptions": [
+          "2"
+        ],
+        "maxScore": 5
+      },
+      "Q2": {
+        "method": "exactMatch",
+        "correctOptions": [
+          "1",
+          "2"
+        ],
+        "maxScore": 5
+      },
+      "Q3": {
+        "method": "partialNoWrong",
+        "correctOptions": [
+          "1",
+          "2",
+          "3"
+        ],
+        "maxScore": 10
+      }
+    }
+  },
+  "grades": [
+    {
+      "min": 12,
+      "label": "Pass"
+    },
+    {
+      "min": 0,
+      "label": "Fail"
+    }
+  ],
+  "evalResult": {
+    "format": "scoreMax"
+  }
+}

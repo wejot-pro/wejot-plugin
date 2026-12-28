@@ -1,0 +1,64 @@
+{
+  "type": "object",
+  "required": [
+    "model",
+    "questions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "model": {
+      "const": "questionRules"
+    },
+    "questions": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "method",
+          "correctOptions",
+          "maxScore"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "enum": [
+              "exactMatch",
+              "partialNoWrong"
+            ]
+          },
+          "correctOptions": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "maxScore": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "maxScore": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "autoExcludeTypes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "excludeQuestionCodes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

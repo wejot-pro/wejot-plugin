@@ -5,7 +5,7 @@ Read `question_schema.json` before creating artifacts. Use `question_schema.exam
 ## Core invariants
 
 - JSON must match the schema exactly. Do not invent root, question, or option fields such as `id`.
-- Required survey fields are `survey.title` and `survey.description`.
+- Required survey fields are `survey.title`, `survey.description`, and `survey.freeMode` (`false` for standard mode; `true` for free mode).
 - Every question requires `title`, `code`, `uuid`, `type`, `required`, and `sort`.
 - Use a unique, meaningful, stable English `lower_snake_case` question `code`.
 - Sort questions in increments of 1000.
@@ -17,7 +17,7 @@ Supported type names and HTML numeric values are: `RADIO` 8, `CHECKBOX` 9, `TEXT
 
 ## Standard question root
 
-Each question root must include both `question-item` and `answer-question-item`, plus `data-question-uuid`, `data-question-type`, `data-question-index`, `data-required`, and `data-page`. It must contain a visible number element and the editor footer expected by the standard template. Use `survey-unified-sample.html` or `generate_standard_survey.py`; do not simplify the required structure.
+Each question root must include `m2`, `question-item`, and `answer-question-item`, plus `data-question-uuid`, `data-question-type`, `data-question-index`, `data-code`, `data-required`, and `data-page`. It must contain a visible number element and the editor footer expected by the standard template. Use `survey-unified-sample.html` or `generate_standard_survey.py`; do not simplify the required structure.
 
 ```html
 <div class="question-item answer-question-item"
@@ -54,3 +54,7 @@ Each question root must include both `question-item` and `answer-question-item`,
 - Supported extensions are `jpg`, `jpeg`, `png`, `gif`, `bmp`, `webp`, `svg`, `heic`, `tiff`, `pdf`, `doc`, `docx`, `xls`, `xlsx`, `csv`, `ppt`, `pptx`, `txt`, `rtf`, `md`, `zip`, `rar`, `7z`, `gz`, `tar`, `mp3`, `wav`, `m4a`, `aac`, `ogg`, `flac`, `mp4`, `mov`, `avi`, `mkv`, `webm`, `wmv`, and `flv`.
 
 Core logic must use stable `data-*` identities, not visible labels or presentation classes. HTML and JSON UUID counts, types, ordering, option values, scale scores, and matrix rows must remain coherent.
+
+## HTML structure gate
+
+Both validators block malformed HTML that a browser would have to repair: truncated markup, unclosed tags, and misnested tags. The standard validator requires `survey.freeMode=false`; the free-mode validator requires `survey.freeMode=true`. Warnings that do not change the parsed structure are reported separately and do not replace runtime inspection.

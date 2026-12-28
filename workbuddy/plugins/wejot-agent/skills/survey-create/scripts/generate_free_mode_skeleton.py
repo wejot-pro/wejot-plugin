@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from utils.checkbox_choices import checkbox_option_count, normalize_checkbox_choices
+from utils.css_region_markers import CSS_REGION_BEGIN, CSS_REGION_END
+from utils.js_region_markers import BASE_EVENT_HANDLER_FENCE, JS_REGION_BEGIN, JS_REGION_END
 from survey_ui_i18n import (
     DEFAULT_LOCALE,
     free_mode_i18n_prelude,
@@ -59,7 +61,7 @@ QUESTION_ARRAY_KEYS = [
     "genericQuestions",
 ]
 
-SURVEY_BRIDGE_URL = "https://wejot-pro.oss-cn-shenzhen.aliyuncs.com/jscript/_agent_uploads/survey-bridge-20260823-1.js"
+SURVEY_BRIDGE_URL = "https://wejot-pro.oss-cn-shenzhen.aliyuncs.com/jscript/_agent_uploads/survey-bridge-20261215-1.js"
 
 # 支持字符串枚举与数值型 type 码的互转
 _TYPE_NORMALIZE_MAP = {
@@ -306,7 +308,7 @@ def _build_upload(
 ) -> str:
     code = q["code"]
     title = q["title"]
-    # Preserve the positive per-question limits produced by the standard generator.
+    # 仅支持单文件、固定 100MB（schema 已被 generate_standard_survey 强制为 1 / 102400KB）
     max_count = q.get("maxFileCount", 1)
     max_size = q.get("maxFileSize", 102400)
     # fileTypes 为无点扩展名（给 Java 入库）；HTML accept 需带点的 Web 形式。
@@ -483,17 +485,17 @@ _PAGINATION_CHECKLIST = """
  * - [ ] Navigation: fixed bottom bar or inside the question card; don't let an absolute question card cover pre-question navigation
  * - [ ] "Visible" = can be seen and clicked, not merely present in the DOM
  * - [ ] With 'use strict', variables inside IIFEs must be explicitly declared (var/let/const); undeclared assignment is forbidden (else ReferenceError → only the nav bar shows, questions all white)
- * Same-device answer draft: enabled by default in the skeleton (restores answers only, not the page). Hand-writing answers localStorage again is forbidden.
- * 可选停页：翻页时 notifyFreeDraftPage(n)；window.onFreeDraftPageRestore = (p) => showPage(p)
- * 关闭答案草稿：window.SURVEY_FREE_ANSWER_DRAFT_DEFAULT = false（须在本草稿脚本执行前）
+ * Same-device answer draft: disabled by default in the skeleton (when enabled, restores answers only, not the page). Hand-writing answers localStorage again is forbidden.
+ * Optional page resume: call notifyFreeDraftPage(n) while navigating; set window.onFreeDraftPageRestore = (p) => showPage(p)
+ * Enable answer drafts: set window.SURVEY_FREE_ANSWER_DRAFT_DEFAULT = true in survey-ui.js
  */
 """
 
-_CSS_REGION_BEGIN = "/* ===== LLM 自定义 CSS 区域 BEGIN ===== */"
-_CSS_REGION_END = "/* ===== LLM 自定义 CSS 区域 END ===== */"
-_JS_REGION_BEGIN = "/* ===== LLM 自定义交互逻辑区域 BEGIN ===== */"
-_JS_REGION_END = "/* ===== LLM 自定义交互逻辑区域 END ===== */"
-_EVENT_HANDLER_FENCE = "/* ===== 以下为基础事件处理"
+_CSS_REGION_BEGIN = f"/* ===== {CSS_REGION_BEGIN} ===== */"
+_CSS_REGION_END = f"/* ===== {CSS_REGION_END} ===== */"
+_JS_REGION_BEGIN = JS_REGION_BEGIN
+_JS_REGION_END = JS_REGION_END
+_EVENT_HANDLER_FENCE = BASE_EVENT_HANDLER_FENCE
 
 
 def _build_initial_css() -> str:
@@ -518,9 +520,9 @@ def _ensure_survey_ui_css(output_dir: Path, *, force: bool = False) -> None:
         return
     css_path.write_text(_build_initial_css(), encoding="utf-8")
     if force and existed:
-        print(f"已覆盖写入自由模式 CSS 骨架: {css_path}")
+        print(f"Overwrote free-mode CSS skeleton: {css_path}")
     else:
-        print(f"已补写自由模式 CSS 骨架: {css_path}")
+        print(f"Created missing free-mode CSS skeleton: {css_path}")
 
 
 # 白屏守卫：自由模式显隐由问卷脚本掌控，门切换忘了恢复可见区会整屏白屏；守卫在白屏时保守自愈。
@@ -572,25 +574,17 @@ def generate_skeleton(schema: Dict[str, Any], page_by_code: Dict[str, int] | Non
     """根据 schema 生成完整 HTML 骨架。"""
     questions = _extract_questions(schema)
     survey_title = schema.get("survey", {}).get("title", "问卷")
-    lang = resolve_locale(locale)
+    # --locale owns respondent-shell copy and the document language; question copy stays spec-driven.
+    survey_language = str(locale or DEFAULT_LOCALE).strip() or DEFAULT_LOCALE
 
-    # Build independent page-break nodes as direct children of the survey root.
-    page_copy = html_dict_for_locale(locale)["pageBreak"]
-    question_blocks: list[str] = []
-    current_page: int | None = None
-    for i, q in enumerate(questions):
-        page = int((page_by_code or {}).get(str(q.get("code", "")), 1))
-        if page != current_page:
-            label = page_copy.format(n=page)
-            question_blocks.append(
-                f'    <div class="pb" data-page-break="{page}"><span>{html_escape(label, quote=False)}</span></div>'
-            )
-            current_page = page
-        question_blocks.append(_build_question_html(q, i + 1, page_by_code, locale=locale))
-    question_doms = "\n\n".join(question_blocks)
+    # 题目 DOM
+    question_doms = "\n\n".join(
+        _build_question_html(q, i + 1, page_by_code, locale=locale)
+        for i, q in enumerate(questions)
+    )
 
     return f'''<!DOCTYPE html>
-<html lang="{lang}">
+<html lang="{html_escape(survey_language, quote=True)}">
 <head>
   <meta charset="UTF-8">
   <title>{html_escape(survey_title, quote=False)}</title>
@@ -617,6 +611,8 @@ def generate_skeleton(schema: Dict[str, Any], page_by_code: Dict[str, int] | Non
 </head>
 <body class="free" data-survey-mode="free">
   <div data-survey-role="survey" data-survey-mode="free">
+    <div data-page-break="1"></div>
+
 {question_doms}
 
     <!-- QUESTION_INSERT_POINT: 题目列表区域结束（用于定位题目插入位置，不受条件判断影响） -->
@@ -635,16 +631,16 @@ def build_survey_ui_js_for_schema(schema: Dict[str, Any], locale: str = DEFAULT_
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="自由模式骨架生成器")
-    parser.add_argument("--spec", required=True, help="survey_spec.json 路径（统一 questions 数组格式）")
-    parser.add_argument("--output-dir", default=None, help="输出目录；默认写到 --spec 所在目录")
-    parser.add_argument("--output", default="survey-unified-generate.html", help="输出 HTML 文件名（相对于 --output-dir 或 --spec 所在目录）")
-    parser.add_argument("--force", action="store_true", help="强制覆盖已存在的 HTML 文件")
-    parser.add_argument("--locale", default=DEFAULT_LOCALE, help="回答端 UI 文案语种（如 zh-CN / en-US / es-MX）")
+    parser = argparse.ArgumentParser(description="Free-mode survey skeleton generator")
+    parser.add_argument("--spec", required=True, help="Path to survey_spec.json (unified questions array format)")
+    parser.add_argument("--output-dir", default=None, help="Output directory; defaults to the directory containing --spec")
+    parser.add_argument("--output", default="survey-unified-generate.html", help="Output HTML filename (relative to --output-dir or the --spec directory)")
+    parser.add_argument("--force", action="store_true", help="Overwrite the existing HTML file")
+    parser.add_argument("--locale", default=DEFAULT_LOCALE, help="Respondent UI locale (e.g. zh-CN / en-US / es-MX)")
     parser.add_argument(
         "--i18n-dict",
         default=None,
-        help="额外语种字典 JSON（{locale: {key: value}}），用于主字典未覆盖的语种（如韩语 ko）；key 清单与示例见 references/i18n-dict.example.json",
+        help="Extra locale dictionary JSON ({locale: {key: value}}) for locales missing from the main dictionary (e.g. Korean ko); see references/i18n-dict.example.json for keys and examples",
     )
     args = parser.parse_args()
 
@@ -653,23 +649,23 @@ def main() -> int:
         load_locale_dict_file(args.i18n_dict)
     warn_if_custom_locale_needed(args.locale, args.i18n_dict)
     if not spec_path.exists():
-        print(f"❌ Spec 文件不存在: {spec_path}")
+        print(f'❌ Spec file does not exist: {spec_path}')
         return 1
 
     # 默认输出目录与标准模式一致：写到 --spec 所在目录
     output_dir = Path(args.output_dir) if args.output_dir else spec_path.parent
     output_path = output_dir / args.output
     if output_path.exists() and not args.force:
-        print(f"⚠️ 骨架文件已存在: {output_path}")
-        print(f"   如需重新生成（会覆盖已有编辑），请加 --force 参数。")
-        print(f"   如需继续编辑现有文件，请直接读取并修改，不要重新跑本脚本。")
+        print(f'⚠️ Skeleton file already exists: {output_path}')
+        print(f'   To regenerate (overwriting existing edits), add --force.')
+        print(f'   To continue editing the existing file, read and modify it directly instead of rerunning this script.')
         return 0
 
     try:
         spec = json.loads(spec_path.read_text(encoding="utf-8"))
     except Exception as e:
-        print(f"❌ spec JSON 解析失败：{e}")
-        print("   Build the spec with an available deterministic JSON writer and retry.")
+        print(f'❌ Failed to parse spec JSON: {e}')
+        print('   Check for unescaped quotation marks in handwritten JSON. Build a dict with execute_code and serialize it with json.dump(..., ensure_ascii=False) instead of writing JSON by hand.')
         return 1
 
     # 从原始 spec 构建 code→page 映射（schema 中不含 page 字段）
@@ -678,7 +674,7 @@ def main() -> int:
             q["code"]: int(q.get("page", 1)) for q in spec.get("questions", [])
         }
     except (KeyError, TypeError):
-        print("❌ A question is missing code. Every question needs title/type/code; choice questions also need options.")
+        print("❌ A question is missing 'code'. Each question requires title / type / code; RADIO/CHECKBOX also require nonempty options. Generate the spec with execute_code.")
         return 1
 
     # 兜底常见可选字段，避免因缺 description 等非关键字段在 build_schema 里 KeyError（评测/简单卷常漏）
@@ -699,22 +695,22 @@ def main() -> int:
         std_module.validate_spec_structure(spec, require_survey=True)
         std_module.validate_spec_chart_html(spec)
     except ValueError as e:
-        print(f"❌ spec 结构或 chartHtml 校验失败：{e}")
-        print("   Check title/type/code and ensure every GENERIC chartHtml is valid, then retry.")
+        print(f"❌ Spec structure or chartHtml validation failed: {e}")
+        print("   Check each question: title / type / code are required; GENERIC needs valid chartHtml. Generate the spec with execute_code.")
         return 1
 
     try:
         tmpl = std_module.load_system_json_template()
         questions = std_module.parse_questions(spec, locale=args.locale)
-        schema = std_module.build_schema(spec, tmpl, questions, locale=args.locale)
+        schema = std_module.build_schema(spec, tmpl, questions, locale=args.locale, free_mode=True)
     except Exception as e:
         bad = ""
         for i, q in enumerate(spec.get("questions", []), 1):
             if not isinstance(q, dict) or not q.get("title") or not q.get("type") or not q.get("code"):
-                bad = f"（疑似第 {i} 题有问题：{(q.get('code') or q.get('title')) if isinstance(q, dict) else q}）"
+                bad = f"(Possible issue in question {i}: {(q.get('code') or q.get('title')) if isinstance(q, dict) else q})"
                 break
-        print(f"❌ spec→schema 转换失败：{e} {bad}")
-        print("   Check title/type/code and non-empty choice options, then retry.")
+        print(f'❌ Failed to convert spec to schema: {e} {bad}')
+        print('   Check each question: title / type (RADIO/CHECKBOX/...) / code are required; RADIO/CHECKBOX require nonempty options. Generate the spec with execute_code.')
         return 1
 
     # 写出 question_schema_generate.json（与 HTML 同目录）
@@ -723,11 +719,11 @@ def main() -> int:
         json.dumps(schema, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    print(f"✅ 已生成: {schema_path}")
+    print(f"✅ Generated: {schema_path}")
 
     html = generate_skeleton(schema, page_by_code=page_by_code, locale=args.locale)
     output_path.write_text(html, encoding="utf-8")
-    print(f"✅ 骨架已生成: {output_path}")
+    print(f"✅ Skeleton generated: {output_path}")
 
     # 自由模式：样式写入 survey-ui.css；交互写入 survey-ui.js（HTML head 外链引用）
     # 本路径为首次生成或 --force：须写成自由模式空骨架（覆盖 bootstrap 拷入的标准 CSS）
@@ -735,11 +731,11 @@ def main() -> int:
     js_path = output_path.parent / "survey-ui.js"
     _ensure_survey_ui_css(output_path.parent, force=True)
     js_path.write_text(build_survey_ui_js_for_schema(schema, locale=args.locale), encoding="utf-8")
-    print(f"✅ 已生成: {css_path}")
-    print(f"✅ 已生成: {js_path}")
+    print(f"✅ Generated: {css_path}")
+    print(f"✅ Generated: {js_path}")
 
     all_questions = _extract_questions(schema)
-    print(f"   共 {len(all_questions)} 道题: {', '.join(q['code'] for q in all_questions)}")
+    print(f"   {len(all_questions)} question(s): {', '.join(q['code'] for q in all_questions)}")
     return 0
 
 

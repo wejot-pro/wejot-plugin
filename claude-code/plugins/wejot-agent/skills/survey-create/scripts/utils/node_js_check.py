@@ -1,6 +1,6 @@
-"""统一 node --check 封装（survey-create 脚本 utils 自包含）。
+"""统一 node --check 封装（survey-create 脚本 utils 自包含，不依赖 system_work 其它目录）。
 
-与上游 survey_validation/js_syntax_check 逻辑保持一致；修改时请同步。
+逻辑与 system_work/survey_validation/js_syntax_check.py 保持一致；修改时请同步两处。
 """
 
 from __future__ import annotations
@@ -19,9 +19,7 @@ _NODE_FOOTER_RE = re.compile(r"^Node\.js\s+v")
 _TMP_PATH_RE = re.compile(r"^\S*\.js:\d+\s*$")
 
 NODE_SKIP_MESSAGE = (
-    "[SKIP] node 未安装，已跳过 JS 语法 node --check。"
-    "请自行复核 JS 语法（括号配对、注释边界完整）；"
-    "有 node 时优先: node --check <文件路径>"
+    '[SKIP] node is not installed; skipping the JS syntax node --check. Manually re-verify the JS syntax (bracket pairing, complete comment boundaries); when node is available, prefer: node --check <file-path>'
 )
 
 
@@ -129,13 +127,13 @@ def check_js_file(
         print(skip_message or NODE_SKIP_MESSAGE)
         return [], True
     except subprocess.TimeoutExpired:
-        return [f"{js_path.name} 语法检查超时"], False
+        return [f"{js_path.name} syntax check timed out"], False
 
     if result.returncode != 0:
         raw = (result.stderr or result.stdout or "unknown error").strip()
         cleaned = clean_node_error(raw)
-        first = cleaned.splitlines()[0] if cleaned else "未知语法错误"
-        return [f"{js_path.name} 语法错误: {first}"], False
+        first = cleaned.splitlines()[0] if cleaned else "Unknown syntax error"
+        return [f"{js_path.name} syntax error: {first}"], False
 
     return [], False
 
@@ -169,5 +167,5 @@ def check_html_script_bodies(
     for item in node_errors:
         script_index = item.get("script_index", 1)
         raw_err = (item.get("error") or "unknown error").strip()
-        errors.append(f"{label}: JS 语法错误 (script {script_index}): {raw_err}")
+        errors.append(f"{label}: JS syntax error (script {script_index}): {raw_err}")
     return errors, False

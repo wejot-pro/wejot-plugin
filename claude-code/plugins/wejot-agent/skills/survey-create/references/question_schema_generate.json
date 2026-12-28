@@ -1,7 +1,8 @@
 {
   "survey": {
     "title": "All question types example survey",
-    "description": "Minimal configuration demonstrating standard and custom question types"
+    "description": "Minimal configuration demonstrating standard and custom question types",
+    "freeMode": false
   },
   "radioQuestions": [
     {

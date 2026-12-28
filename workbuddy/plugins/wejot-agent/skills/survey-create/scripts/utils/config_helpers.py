@@ -69,7 +69,7 @@ def _auto_exam_notices(
     if scorable < total:
         notices.append(format_message(ui["examNoticeScorable"], scorable=scorable))
 
-    if scoring_model == "sum":
+    if scoring_model in ("sum", "questionRules"):
         if max_score is not None:
             notices.append(format_message(ui["examNoticeFullScore"], max=max_score))
         passing = _pick_passing_grade(grades)
@@ -190,8 +190,7 @@ def resolve_exam_intro(
         )
     elif intro_cfg is None:
         info.append(
-            "已启用默认起始页（exam_config 未写 intro 块）。"
-            "如需自定义请写入 exam_config.intro 后重跑 generate_exam.py。"
+            'The default introduction page is enabled (exam_config has no intro block). To customize it, add exam_config.intro and rerun generate_exam.py.'
         )
 
     return {

@@ -1,6 +1,6 @@
 ---
 name: survey-design
-description: Use only when the user explicitly asks to design or refine survey research objectives, methodology, or a design brief. Do not invoke for ordinary survey creation or revision unless the user requests this upstream design step.
+description: Use when the user wants to create a survey, research study, scale, or assessment but has not yet settled what to ask, or explicitly asks to design or refine research objectives, methodology, or a design brief. Covers research objectives, construct frameworks, questionnaire blueprints, and module-by-module question design, including U&A, NPS/CSAT, brand health, concept tests, and price tests. Do not invoke for ordinary survey creation or revision when the questions and structure are already explicit.
 ---
 
 # Survey Design
@@ -44,7 +44,7 @@ Turn the initial topic into a genuine research question. Establish:
 - business context, timing, sample, channel, duration, and material constraints;
 - which objectives a questionnaire can answer and which require interviews, behavioral data, experiments, or secondary research.
 
-Push back when the request is only a broad direction, assumes the answer, or reduces a complex decision to a yes/no question. Keep the research question as a draft until the user accepts its wording and boundaries.
+Polish the question Socratically instead of passively filling a form. Push back when the request is only a broad direction, assumes the answer, or reduces a complex decision to a yes/no question; force out the real puzzle, background, observations, assumptions, and boundaries. Decompose complex propositions and mark which sub-questions this survey can answer and which require interviews, behavioral data, secondary research, or experiments. Keep the research question as a draft until the user accepts its wording and boundaries.
 
 ### 2. Construct framework
 
@@ -54,21 +54,21 @@ Confirm that every objective is covered and that every proposed construct serves
 
 ### 3. Questionnaire blueprint
 
-Choose or adapt an appropriate module skeleton. Record module order, module purpose, estimated question count, expected duration, respondent flow, and the rationale for ordering. Unless the study demands otherwise, use a funnel from eligibility and concrete behavior toward attitudes, sensitive questions, and demographics.
+Choose or adapt an appropriate module skeleton by study type (U&A, NPS/CSAT, brand health, concept or price test, or a general/custom combination). Record module order, module purpose, linked constructs, estimated question count, expected duration, respondent flow, and the rationale for ordering. Put unaided recall before aided questions, and sensitive items last unless they are used for screening.
 
-Treat this as a major user review point. Do not begin item drafting until the blueprint is confirmed.
+Treat this as a major user review point. Do not begin item drafting until the blueprint is confirmed. If the user intentionally skips a stage, flag the risk and record the intentional skip in the design record.
 
 ### 4. Module questions
 
-Draft one module at a time. For each item specify its objective or indicator, respondent-facing wording, question type, options or scale, requiredness, relevant recall window, and any uncertainty still needing review.
+Draft one module at a time. For each item specify its objective or indicator, respondent-facing wording, question type, options or scale, requiredness, relevant recall window, self-check result against Tourangeau's four cognitive stages, and any uncertainty still needing review. Choose supported question types only after the answer task is clear: RADIO, CHECKBOX, SCALE, MATRIX_SCALE, TEXTAREA, UPLOAD, or GENERIC with the appropriate component rule.
 
-After each module, stop for user review before drafting the next one. Do not let a preferred component determine the research design; choose a standard or custom type only after the answer task is clear.
+After each module, stop for user review before drafting the next one. Do not let a preferred component determine the research design.
 
 ### 5. Review and confirmation
 
 Review the complete design for objective coverage, respondent burden, ordering, ambiguous terminology, leading or double-barrelled wording, hidden assumptions, scale balance, exhaustive options, sensitive-item placement, and duration. Record unresolved risks and what the survey cannot establish.
 
-Generation remains blocked until the user explicitly confirms the complete design brief.
+Confirm stage by stage; do not skip unless the user intentionally chooses to after the risk is explained and recorded. Generation remains blocked until the user explicitly confirms the complete design brief.
 
 ### 6. Delivery
 
@@ -77,4 +77,4 @@ Produce a structured handoff containing the confirmed research question, objecti
 - Use `survey-create` for a conventional standard/free-mode survey.
 - Use `ai-interview-create` for an AI, voice, conversational, or interview-style study.
 
-The production skill may resolve safe implementation details, but it must not silently change confirmed research semantics.
+The production skill may resolve safe implementation details, but it must not silently change confirmed research semantics. When explaining why the design is structured this way, cite the authoritative basis in `references/design-framework.md`; do not fabricate methodology or sources.

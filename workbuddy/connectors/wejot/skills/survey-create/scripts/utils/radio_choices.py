@@ -38,14 +38,14 @@ def validate_radio_option_labels(json_q: dict, region: str, uid: str) -> list[st
 
     if len(json_labels) != len(html_labels):
         errors.append(
-            f"{uid} (RADIO) 普通选项数量不一致: json={len(json_labels)}, html={len(html_labels)}"
+            f"{uid} (RADIO) plain option count mismatch: json={len(json_labels)}, html={len(html_labels)}"
         )
         return errors
 
     for i, (jl, hl) in enumerate(zip(json_labels, html_labels), start=1):
         if jl != hl:
             errors.append(
-                f"{uid} (RADIO) options[{i}].label 与 HTML 不一致: "
+                f"{uid} (RADIO) options[{i}].label does not match the HTML: "
                 f"json={jl!r}, html={hl!r}"
             )
     return errors

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从简化配置生成完整的 survey_spec.json
+"""Generate a complete survey_spec.json from a simplified config
 
 用途：
 - 标准题型（RADIO/CHECKBOX/TEXTAREA/UPLOAD/SCALE/MATRIX_SCALE）只需提供核心字段，脚本自动补全
@@ -80,14 +80,14 @@ def auto_complete_standard_question(q: dict[str, Any], index: int) -> dict[str, 
     # 按题型补全特定字段
     if qtype == "RADIO":
         if "options" not in q or not q["options"]:
-            raise ValueError(f"RADIO 题型必须提供 options: {q['title']}")
+            raise ValueError(f"RADIO question type must provide options: {q['title']}")
         result["options"] = q["options"]
         if q.get("otherOption"):
             result["otherOption"] = True
 
     elif qtype == "CHECKBOX":
         if "options" not in q or not q["options"]:
-            raise ValueError(f"CHECKBOX 题型必须提供 options: {q['title']}")
+            raise ValueError(f"CHECKBOX question type must provide options: {q['title']}")
         result["options"] = q["options"]
         opt_count = checkbox_option_count(
             q["options"], other_option=bool(q.get("otherOption"))
@@ -116,11 +116,11 @@ def auto_complete_standard_question(q: dict[str, Any], index: int) -> dict[str, 
 
     elif qtype == "MATRIX_SCALE":
         if "rows" not in q or not q["rows"]:
-            raise ValueError(f"MATRIX_SCALE 题型必须提供 rows: {q['title']}")
+            raise ValueError(f"MATRIX_SCALE question type must provide rows: {q['title']}")
         result["rows"] = q["rows"]
 
     else:
-        raise ValueError(f"不支持的标准题型: {qtype}")
+        raise ValueError(f"Unsupported standard question type: {qtype}")
 
     return result
 
@@ -130,7 +130,7 @@ def auto_complete_generic_question(q: dict[str, Any], index: int) -> dict[str, A
     required_fields = ["genericHtml", "genericScript", "genericStyle"]
     missing = [f for f in required_fields if f not in q or not q[f]]
     if missing:
-        raise ValueError(f"GENERIC 题型缺少必需字段 {missing}: {q['title']}")
+        raise ValueError(f"GENERIC question type is missing required field(s) {missing}: {q['title']}")
 
     result: dict[str, Any] = {
         "title": q["title"],
@@ -151,11 +151,12 @@ def auto_complete_generic_question(q: dict[str, Any], index: int) -> dict[str, A
 
 
 def generate_survey_spec(simple_config: dict[str, Any]) -> dict[str, Any]:
-    """从简化配置生成完整的 survey_spec.json"""
+    """Generate a complete survey_spec.json from a simplified config"""
     spec = {
         "survey": {
             "title": simple_config["survey"]["title"],
-            "description": simple_config["survey"].get("description", "")
+            "description": simple_config["survey"].get("description", ""),
+            "freeMode": bool(simple_config["survey"].get("freeMode", False)),
         },
         "questions": []
     }
@@ -176,23 +177,23 @@ def generate_survey_spec(simple_config: dict[str, Any]) -> dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="从简化配置生成完整的 survey_spec.json"
+        description="Generate a complete survey_spec.json from a simplified config"
     )
     parser.add_argument(
         "--input",
         required=True,
-        help="简化配置文件路径（simple_config.json）"
+        help="path to the simplified config file (simple_config.json)"
     )
     parser.add_argument(
         "--output",
         default=None,
-        help="输出文件路径（默认为输入文件同目录下的 survey_spec.json）"
+        help="output file path (defaults to survey_spec.json in the input file directory)"
     )
     args = parser.parse_args()
 
     input_path = Path(args.input)
     if not input_path.exists():
-        raise FileNotFoundError(f"输入文件不存在: {input_path}")
+        raise FileNotFoundError(f"Input file does not exist: {input_path}")
 
     output_path = (
         Path(args.output) if args.output
@@ -211,8 +212,8 @@ def main() -> None:
         encoding="utf-8"
     )
 
-    print(f"✓ 已生成: {output_path}")
-    print(f"  题目总数: {len(survey_spec['questions'])}")
+    print(f"✓ Generated: {output_path}")
+    print(f"  total questions: {len(survey_spec['questions'])}")
 
     # 统计题型分布
     type_counts: dict[str, int] = {}
@@ -220,7 +221,7 @@ def main() -> None:
         qtype = q["type"]
         type_counts[qtype] = type_counts.get(qtype, 0) + 1
 
-    print("  题型分布:")
+    print("  question-type distribution:")
     for qtype, count in sorted(type_counts.items()):
         print(f"    {qtype}: {count}")
 

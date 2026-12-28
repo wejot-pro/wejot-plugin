@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-JS_REGION_BEGIN = "/* ===== LLM 自定义交互逻辑区域 BEGIN ===== */"
+from .js_region_markers import JS_REGION_BEGIN, find_interaction_injection_marker
 
 
 def replace_fenced_block(content: str, begin_marker: str, end_marker: str, new_block: str) -> str:
@@ -22,6 +22,7 @@ def inject_js_to_survey_ui(
     html: str,
     *,
     marker: str,
+    marker_aliases: tuple[str, ...] = (),
     replace: bool = False,
     block_begin: str | None = None,
     block_end: str | None = None,
@@ -34,7 +35,8 @@ def inject_js_to_survey_ui(
     fenced = block_begin and block_end
     if js_path.is_file():
         js_content = js_path.read_text(encoding="utf-8")
-        if JS_REGION_BEGIN in js_content:
+        region_begin = find_interaction_injection_marker(js_content)
+        if region_begin is not None:
             if replace and fenced and block_begin in js_content:
                 js_path.write_text(
                     replace_fenced_block(js_content, block_begin, block_end, js),
@@ -43,23 +45,24 @@ def inject_js_to_survey_ui(
                 return html
             if replace and fenced:
                 js_path.write_text(
-                    js_content.replace(JS_REGION_BEGIN, JS_REGION_BEGIN + "\n" + js, 1),
+                    js_content.replace(region_begin, region_begin + "\n" + js, 1),
                     encoding="utf-8",
                 )
                 return html
-            if marker in js_content:
+            if any(value in js_content for value in (marker, *marker_aliases)):
                 return html
-            js_path.write_text(js_content.replace(JS_REGION_BEGIN, JS_REGION_BEGIN + "\n" + js, 1), encoding="utf-8")
+            js_path.write_text(js_content.replace(region_begin, region_begin + "\n" + js, 1), encoding="utf-8")
             return html
-    if JS_REGION_BEGIN in html:
+    region_begin = find_interaction_injection_marker(html)
+    if region_begin is not None:
         if replace and fenced and block_begin in html:
             return replace_fenced_block(html, block_begin, block_end, js)
-        if marker in html:
+        if any(value in html for value in (marker, *marker_aliases)):
             return html
-        return html.replace(JS_REGION_BEGIN, JS_REGION_BEGIN + "\n" + js, 1)
+        return html.replace(region_begin, region_begin + "\n" + js, 1)
     if replace and fenced and block_begin in html:
         return replace_fenced_block(html, block_begin, block_end, js)
-    if marker in html:
+    if any(value in html for value in (marker, *marker_aliases)):
         return html
     return html.replace("</body>", "  <script>\n" + js + "\n  </script>\n</body>", 1)
 
@@ -70,17 +73,18 @@ def append_css_marker(
     css_block: str,
     *,
     prefix: str = "",
+    marker_aliases: tuple[str, ...] = (),
     replace: bool = False,
     block_end: str | None = None,
 ) -> None:
     css_path = work_dir / "survey-ui.css"
     if not css_path.is_file():
-        raise ValueError(f"未找到 {css_path}，请先运行 generate_free_mode_skeleton.py")
+        raise ValueError(f"Not found: {css_path}; first run generate_free_mode_skeleton.py")
     css_content = css_path.read_text(encoding="utf-8")
     if replace and block_end and marker in css_content and block_end in css_content:
         css_path.write_text(replace_fenced_block(css_content, marker, block_end, css_block), encoding="utf-8")
         return
-    if marker in css_content:
+    if any(value in css_content for value in (marker, *marker_aliases)):
         return
     head = prefix + "\n\n" if prefix else ""
     css_path.write_text(head + css_content.rstrip() + "\n\n" + css_block, encoding="utf-8")

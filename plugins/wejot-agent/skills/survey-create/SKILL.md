@@ -19,19 +19,21 @@ Required artifact basenames (the host chooses where to materialize the editable 
 
 - `survey-unified-generate.html`, `survey-ui.css`, `survey-ui.js`, `question_schema_generate.json`
 
+`question_schema_generate.json` must declare `survey.freeMode`: `false` for standard mode and `true` for free mode. Generators write it automatically; the validators reject a missing or contradictory flag.
+
 HTML must reference `./survey-ui.css` and `./survey-ui.js`. `survey-bridge.js` stays on the production CDN URL in HTML; consult the bundled read-only `templates/survey-bridge.js` only when a runtime API detail is needed.
 
 ## Authoring lifecycle
 
-1. Let the host establish or reopen the project with `createOrOpenSession`; retain the returned session, baseline version, and exact editor handoff.
-2. For an existing survey, let the host call `getLatestSurveyAssets` before editing and materialize the returned bundle manifest in an available workspace. Verify the declared hash and size. A returned `survey_version=0` means there is no persisted draft yet.
-3. Create or edit using templates, references, and optional scripts below.
+1. Identify the target with an explicit `surveyCode`: let the host call `createOrOpenSurvey(survey_code?)` (omit `survey_code` only when creating a new independent survey; pass the exact code when reopening an existing one). Retain the returned `surveyCode`, `version`, `base_version`, `kind`, and exact `editor_url` handoff.
+2. For an existing survey, let the host call `getSurveyAssets(survey_code, version?)` before editing and materialize the returned bundle manifest in an available workspace. Always pass the explicit `survey_code`; omit `version` for latest or pass the exact version. Verify the declared `bundle.sha256` and `bundle.size_bytes`. A zero-version project has `bundle=null` and `base_version=0`; this means there is no persisted draft yet, not a pull failure.
+3. Create or edit using templates, references, and optional scripts below. For a new survey with no existing cover, choose a preset scene URL or a user-provided image URL per `references/header-image.md`, and explain when reporting the result that the preset cover can be replaced with the user's own image URL.
 4. `GENERIC` requirements → load `survey-components` first. Cross-question runtime behavior → `survey-logic`.
 5. When Python is available, run the applicable local validator (`validate_standard_survey.py` or `validate_free_mode_survey.py`) and fix blocking issues.
-6. Submit only on explicit user request. Immediately before submit, let the host re-check the latest version without pulling over the edited draft. Package exactly the four required basenames, compute the bundle SHA-256 as lowercase hexadecimal plus its positive byte size, then let the host call `prepareSubmitBundleUpload`, perform the returned upload instruction with the unchanged bundle, and call `submitSurveyArtifacts` with the same manifest.
-7. Verify the returned new version and complete the post-publication editor handoff in `wejot-authoring-lifecycle`. Do not download the post-submit bundle over the just-submitted local files.
+6. Submit only on explicit user request. Immediately before submit, let the host re-check the latest version for the same explicit `survey_code` without pulling over the edited draft. Package exactly the four required basenames, compute the bundle SHA-256 as 64 lowercase hexadecimal characters plus its positive byte size, then let the host call `prepareSubmitBundleUpload(survey_code, base_version, bundle_sha256, bundle_size_bytes)`, perform the returned PUT upload instruction with the unchanged bundle, and call `submitSurveyArtifacts(survey_code, base_version, bundle_sha256, bundle_size_bytes, header_image?)` with the same manifest and explicit target. Never use `session_id` or a conversation id as the target.
+7. Verify the returned new `persisted_version`/`version` and complete the post-publication `editor_url` handoff in `wejot-authoring-lifecycle`. Do not download the post-submit bundle over the just-submitted local files. If the result reports `version_conflict=true` or `error_code`, follow the lifecycle conflict handling instead of blindly retrying.
 
-Never overwrite an existing local draft during pull without first reporting the conflict and obtaining explicit user approval. Keep the returned `survey_version` as `base_version`. The optional header image is submitted separately from the four-file ZIP; keep the HTML cover reference consistent with it.
+Never overwrite an existing local draft during pull without first reporting the conflict and obtaining explicit user approval. Keep the returned remote `version` as `base_version` for the next submission. The optional `header_image` is submitted separately from the four-file ZIP; keep the HTML cover reference consistent with it. This plugin version has no header-image generation tool: use `references/header-image.md` for preset URLs, user-provided URLs, and the exact replacement location.
 
 ## Question types
 
@@ -49,7 +51,7 @@ Standard: `RADIO` (8), `CHECKBOX` (9), `TEXTAREA` (1), `UPLOAD` (15), `SCALE` (1
 | Style/runtime | `survey-ui.css` + `survey-ui.js` base + extension region | edit LLM regions in CSS/JS |
 | Validator | `scripts/validate_standard_survey.py` | `scripts/validate_free_mode_survey.py` |
 | Append | `scripts/append_questions_to_survey.py` | `scripts/append_questions_to_free_mode_survey.py` |
-| Same-device draft | Enabled by the bundled template; set `SURVEY_LOCAL_DRAFT_DEFAULT=false` to disable answers + breakpoint restoration | Answers restored by default; restoring the page requires the optional free-mode hook |
+| Same-device draft | Disabled by default; set `SURVEY_LOCAL_DRAFT_DEFAULT=true` in the business extension area to restore answers and the breakpoint page | Disabled by default; when requested, set `window.SURVEY_FREE_ANSWER_DRAFT_DEFAULT=true` in `survey-ui.js`. It restores answers only; page restoration needs the optional hook |
 
 ## Respondent-side language
 
@@ -95,9 +97,9 @@ After mode is known, **read** the matching playbook under `references/stepsPerSc
 | Free edit title/delete/reorder | `F4.md` |
 | Free non-question DOM | `F5.md` |
 | Standard → free switch | `MODE_SWITCH.md` |
-| Exam scoring | `references/exam-pattern.md` + `scripts/generate_exam.py` |
+| Exam scoring | `references/exam-pattern.md` + `scripts/generate_exam.py` (`questionRules` supports exact and partial objective grading; use `--check-only` before generation) |
 | Assessment / eval share | `references/assessment-pattern.md` + `scripts/generate_assessment.py` |
-| Header image | `references/header-image.md` (optional submission metadata + matching HTML cover) |
+| Header image | `references/header-image.md` (preset scene URLs, user-provided URL, HTML `.header-img` replacement + matching submission metadata) |
 
 `AI_INTERVIEW` requests → stop and use `ai-interview-create`.
 
@@ -118,7 +120,11 @@ python survey-create/scripts/validate_standard_survey.py --dir <survey-workspace
 python survey-create/scripts/validate_free_mode_survey.py --schema <survey-workspace>/question_schema_generate.json --html <survey-workspace>/survey-unified-generate.html --dir <survey-workspace>
 ```
 
-**Publication (required only on user request)** — use the host-driven lifecycle above. `prepareSubmitBundleUpload` checks the baseline before accepting an upload instruction; `submitSurveyArtifacts` downloads the staged bundle, verifies its size and SHA-256, requires exactly the four artifact basenames, validates HTML/JSON, and creates the new survey version. Local validation is preflight; service-side validation is part of submission.
+Local validation now also checks HTML structure: truncated markup, unclosed tags, and misnested tags that browsers would repair block validation, while non-blocking conformance warnings are reported separately. Python environments running these scripts need `html5lib==1.1`; `questionRules` validation also needs `jsonschema`.
+
+Generated surveys use English editable-region markers (`Business logic extension area BEGIN/END`, `LLM custom CSS area BEGIN/END`, and `LLM custom interaction area BEGIN/END`). Older Chinese boundaries remain accepted; preserve whichever boundary pair an existing survey already uses. Rerunning a generator replaces content inside its generated fenced regions, so manual edits inside those regions do not survive regeneration.
+
+**Publication (required only on user request)** — use the host-driven lifecycle above. `prepareSubmitBundleUpload(survey_code, base_version, bundle_sha256, bundle_size_bytes)` checks the explicit target and baseline before accepting an upload instruction; `submitSurveyArtifacts(survey_code, base_version, bundle_sha256, bundle_size_bytes, header_image?)` downloads the staged bundle, verifies its size and SHA-256, requires exactly the four artifact basenames, validates HTML/JSON, and creates the new survey version. A conflict never creates another version. Local validation is preflight; service-side validation is part of submission.
 
 ## Data rules and templates (fallback)
 
@@ -140,7 +146,7 @@ Survey surface collects answers; heavy post-hoc scoring belongs in `data-analysi
 
 ## Invariants
 
-- One session → one active survey.
+- Use an explicit `surveyCode` for every read, edit, pull, upload, and submit; one host conversation may operate multiple independent surveys. Never let a conversation/session id, current editor, or folder name select the target survey.
 - Do not fabricate unsupported schema fields or host capabilities.
 - Keep private transport and deployment implementation details outside artifacts and skill instructions.
 - On version, lock, validation, or persistence errors, follow `wejot-authoring-lifecycle`.
@@ -148,3 +154,11 @@ Survey surface collects answers; heavy post-hoc scoring belongs in `data-analysi
 ## Persist answers and stay in the survey
 
 When the user wants to collect or submit answers and then remain inside the survey to show a thank-you page, result summary, poster, or ending screen, read `references/submit-stay-pattern.md` first and follow its `SurveyDataBridge.submitAndStay(...)` flow. Do not drive this experience through a normal submission entry point that redirects to the host completion page.
+
+## Retakes and multiple-round assessments
+
+When the user requests retakes, multiple attempts, retrying after failure, or keeping only the best score, first read `references/retake-pattern.md` for the shared standard/free-mode submission and retake rules before wiring result or retake buttons.
+
+## Template maintenance
+
+When changing `templates/survey-unified-sample.html`, the HTML structure or attributes produced by `scripts/generate_standard_survey.py`, `templates/question_defaults.json`, or the `survey-bridge`/`survey-ui` asset versions, notify the frontend owners to sync the matching draft/editor assets (`blank-survey.html`, `public/editor-inject.js`, `survey-ui.css/js`, and the bridge reference).

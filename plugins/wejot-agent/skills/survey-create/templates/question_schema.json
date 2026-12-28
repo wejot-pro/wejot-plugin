@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Questionnaire Artifact JSON Schema",
+  "title": "Survey Artifact JSON Schema",
   "description": "Structural validation rules for question_schema_generate.json; describes structure only, no business example data.",
   "type": "object",
   "required": [
@@ -12,16 +12,21 @@
       "description": "Survey base info",
       "required": [
         "title",
-        "description"
+        "description",
+        "freeMode"
       ],
       "properties": {
         "title": {
           "type": "string",
-          "description": "Questionnaire title"
+          "description": "Survey title"
         },
         "description": {
           "type": "string",
-          "description": "Questionnaire description"
+          "description": "Survey description"
+        },
+        "freeMode": {
+          "type": "boolean",
+          "description": "Whether the survey uses free mode: true for free mode, false for standard mode"
         }
       }
     },
@@ -50,7 +55,7 @@
           },
           "code": {
             "type": "string",
-            "description": "Question code, unique within the questionnaire"
+            "description": "Question code, unique within the survey"
           },
           "uuid": {
             "type": "string",
@@ -140,7 +145,7 @@
           },
           "code": {
             "type": "string",
-            "description": "Question code, unique within the questionnaire"
+            "description": "Question code, unique within the survey"
           },
           "uuid": {
             "type": "string",
@@ -241,7 +246,7 @@
           },
           "code": {
             "type": "string",
-            "description": "Question code, unique within the questionnaire"
+            "description": "Question code, unique within the survey"
           },
           "uuid": {
             "type": "string",
@@ -312,7 +317,7 @@
           },
           "code": {
             "type": "string",
-            "description": "Question code, unique within the questionnaire"
+            "description": "Question code, unique within the survey"
           },
           "uuid": {
             "type": "string",
@@ -380,7 +385,7 @@
           },
           "code": {
             "type": "string",
-            "description": "Question code, unique within the questionnaire"
+            "description": "Question code, unique within the survey"
           },
           "uuid": {
             "type": "string",
@@ -472,7 +477,7 @@
           },
           "code": {
             "type": "string",
-            "description": "Question code, unique within the questionnaire"
+            "description": "Question code, unique within the survey"
           },
           "uuid": {
             "type": "string",
@@ -603,7 +608,7 @@
           },
           "code": {
             "type": "string",
-            "description": "Question code, unique within the questionnaire"
+            "description": "Question code, unique within the survey"
           },
           "uuid": {
             "type": "string",

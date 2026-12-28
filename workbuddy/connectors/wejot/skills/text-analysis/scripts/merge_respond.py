@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-合并 VOC 用户回应话术结果。
-将所有 batch response 文件合并为一份 response_library.csv。
+Merge all batch response files into response_library.csv.
 """
 
 import argparse
@@ -14,11 +13,11 @@ from pathlib import Path
 def merge_respond(results_dir: str, output_file: str) -> dict:
     results_path = Path(results_dir)
     if not results_path.exists():
-        return {"success": False, "error": f"结果目录不存在: {results_dir}"}
+        return {"success": False, "error": f"Results directory does not exist: {results_dir}"}
 
     result_files = sorted(results_path.glob("batch_*_responses.csv"))
     if not result_files:
-        return {"success": False, "error": f"在 {results_dir} 中未找到回应结果文件"}
+        return {"success": False, "error": f"No response-result files found in {results_dir}"}
 
     all_rows = []
     headers = None
@@ -33,10 +32,10 @@ def merge_respond(results_dir: str, output_file: str) -> dict:
                 rows = list(reader)
                 all_rows.extend(rows)
         except Exception as e:
-            errors.append(f"读取 {f.name} 失败: {e}")
+            errors.append(f"Failed to read {f.name}: {e}")
 
     if not all_rows:
-        return {"success": False, "error": "所有文件读取失败", "details": errors}
+        return {"success": False, "error": "Failed to read all files", "details": errors}
 
     output_path = Path(output_file)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,9 +55,9 @@ def merge_respond(results_dir: str, output_file: str) -> dict:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="合并 VOC 用户回应话术结果")
-    parser.add_argument("--results-dir", required=True, help="batch response 文件所在目录")
-    parser.add_argument("--output", required=True, help="合并后的输出文件路径")
+    parser = argparse.ArgumentParser(description="Merge VOC user-response wording results")
+    parser.add_argument("--results-dir", required=True, help="directory containing the batch response files")
+    parser.add_argument("--output", required=True, help="output file path for the merged result")
     args = parser.parse_args()
 
     result = merge_respond(args.results_dir, args.output)

@@ -26,9 +26,6 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from generate_free_mode_skeleton import (  # noqa: E402
-    _EVENT_HANDLER_FENCE,
-    _JS_REGION_BEGIN,
-    _JS_REGION_END,
     _build_js_answer_entry,
     _build_js_event_handler,
     _build_question_html,
@@ -49,9 +46,14 @@ from generate_standard_survey import (  # noqa: E402
 )
 from survey_ui_i18n import load_locale_dict_file, warn_if_custom_locale_needed  # noqa: E402
 
+from utils.css_region_markers import has_custom_css_region_begin  # noqa: E402
+from utils.js_region_markers import (
+    has_base_event_handler_fence,
+    interaction_area_for_pagination_check,
+)  # noqa: E402
+
 _VALIDATE_SCRIPT = SCRIPTS_DIR / "validate_free_mode_survey.py"
 _REF_SCHEMA_TEMPLATE = SCRIPTS_DIR.parent / "references" / "question_schema_generate.json"
-_FREE_MODE_MARKER = "LLM 自定义 CSS 区域 BEGIN"
 _INSERT_POINT_PATTERN = re.compile(r"<!--\s*QUESTION_INSERT_POINT:.*?-->", re.S)
 _BUILD_ANSWERS_PATTERN = re.compile(
     r"(function buildAnswers\(\)\s*\{\s*return\s*\[)(.*?)(\]\s*;\s*\}\s*\n\s*function submitSurvey)",
@@ -64,9 +66,9 @@ def _resolve_script_target(html: str, target_dir: Path) -> tuple[str, Path | Non
     js_path = target_dir / "survey-ui.js"
     if js_path.is_file():
         js_content = js_path.read_text(encoding="utf-8")
-        if _EVENT_HANDLER_FENCE in js_content and "function buildAnswers()" in js_content:
+        if has_base_event_handler_fence(js_content) and "function buildAnswers()" in js_content:
             return js_content, js_path
-    if _EVENT_HANDLER_FENCE in html and "function buildAnswers()" in html:
+    if has_base_event_handler_fence(html) and "function buildAnswers()" in html:
         return html, None
     return "", None
 
@@ -75,7 +77,7 @@ def _has_free_mode_script_structure(html: str, target_dir: Path) -> bool:
     _, target = _resolve_script_target(html, target_dir)
     if target is not None:
         return True
-    return _EVENT_HANDLER_FENCE in html and "function buildAnswers()" in html
+    return has_base_event_handler_fence(html) and "function buildAnswers()" in html
 
 
 def _load_schema_template() -> dict[str, Any]:
@@ -90,7 +92,7 @@ def _load_schema_template() -> dict[str, Any]:
 def _is_free_mode_html(html: str) -> bool:
     if 'data-survey-mode="free"' in html:
         return True
-    if _FREE_MODE_MARKER in html:
+    if has_custom_css_region_begin(html):
         return True
     return False
 
@@ -255,20 +257,9 @@ def _patch_event_handlers(script: str, new_handlers: list[str]) -> str:
 
 def _warn_unsafe_pagination_pattern(script: str) -> None:
     """检测自定义区是否对全卷 data-option 绑翻页（仅 warning，不阻断）。"""
-    m = re.search(
-        rf"{re.escape(_JS_REGION_BEGIN)}(.*?){re.escape(_JS_REGION_END)}",
-        script,
-        re.DOTALL,
-    )
-    if not m:
-        m = re.search(
-            r"LLM 自定义交互逻辑区域 BEGIN(.*?)LLM 自定义交互逻辑区域 END",
-            script,
-            re.DOTALL,
-        )
-    if not m:
+    block = interaction_area_for_pagination_check(script)
+    if block is None:
         return
-    block = m.group(1)
     if "goToNextPage" not in block and "goToNext" not in block:
         return
     if not re.search(
@@ -426,6 +417,12 @@ def main() -> int:
         return 1
 
     existing_schema = load_json(json_path)
+    survey = existing_schema.setdefault("survey", {})
+    if not isinstance(survey, dict):
+        print("错误：schema.survey 必须是对象。", file=sys.stderr)
+        return 1
+    # HTML 已通过下方自由模式结构校验；同步补齐旧 schema 的新契约字段。
+    survey["freeMode"] = True
     _normalize_text_question_type(existing_schema)
     existing_html = html_path.read_text(encoding="utf-8")
 

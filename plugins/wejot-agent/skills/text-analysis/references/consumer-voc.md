@@ -2,7 +2,7 @@
 
 Use this specialized flow for consumer products, retail, FMCG, consumption experience, or brand VOC.
 
-Before full execution, explain the six intended deliverables, material sampling choices, and privacy limitations. Obtain explicit user confirmation because this workflow goes beyond ordinary theme coding into response design, requirement translation, and follow-up planning.
+Before full execution, explain the six intended deliverables, material sampling choices, privacy limitations, and that this is a large-scale item-by-item analysis whose time and token cost grow with data volume. Obtain explicit user confirmation before executing later steps because this workflow goes beyond ordinary theme coding into response design, requirement translation, and follow-up planning. If the connected service enforces a premium entitlement for this workflow, respect that service's decision; do not assert or bypass paid status yourself.
 
 ## 1. Collect and screen
 
@@ -10,7 +10,13 @@ Define the screening frame and classify each record by value, relevance, sentime
 
 Keywords may explain the frame but must not perform the actual classification. A semantic reviewer must read the feedback in context. Preserve the stable VOC identifier, original source, date, and permitted context.
 
-Profile volume before batching. If the data is unusually large, propose a representative sample of about 500 rows, a stratified sample, a user-defined filter, or explicitly confirmed full processing. Apply the decision before partitioning and disclose the final coverage.
+Profile volume before batching and disclose the selected population:
+
+- Up to 200 records: normal volume; use default batches (screening about 50 rows, decoding about 30 rows per batch).
+- 200 to 1,000 records: tell the user that token cost and analysis time will rise materially and obtain confirmation before continuing with unchanged batch sizes.
+- More than 1,000 records: strongly recommend a representative random sample of about 500 rows, a stratified sample across important groups, a user-defined filter, or larger batches. Sampling or filtering must happen before partitioning. If the user insists on full analysis, obtain a second explicit confirmation and use larger batches (screening about 100 rows, decoding about 50 rows per batch).
+
+Keep the screening plan and criteria durable so every batch applies the same frame.
 
 ## 2. Decode
 
@@ -30,7 +36,7 @@ Aggregate decoded evidence into a research framework of dimensions, key question
 
 For high-priority feedback, produce a response map containing source identifier, issue, response strategy, emotional tone, key goal, directly usable response draft, next action, and expected outcome. Separate a proposed response from an assertion that the business has acted.
 
-The framing and response work are independent after decoding and may run concurrently when the host supports independent workers.
+The framing and response work are independent after decoding and may run concurrently when the host supports independent workers; otherwise process them sequentially without changing the decoded input. For response work, select high-priority records by severity or engagement using the agreed criteria before batching.
 
 ## 5. Translate
 
@@ -53,6 +59,8 @@ Persist the shared frame, partition prepared data into bounded batches, and pres
 Validate required fields, unique identifiers, allowed labels, serialization, and input/output coverage before merging. Retry only failed batches; after repeated failure, use a controlled fallback or disclose the gap.
 
 ## Final deliverables
+
+Ask after delivery whether the user wants a further presentation, report, or just the current tables; offer only output formats the host can actually produce.
 
 Return or reference:
 

@@ -88,21 +88,20 @@ def validate_matrix_scale_options(json_q: dict, region: str, uid: str) -> list[s
 
     if len(expect_rows) != len(h_rows):
         errors.append(
-            f"{uid} (MATRIX) 行数不一致: json={len(expect_rows)}, html={len(h_rows)}"
+            f'{uid} (MATRIX) row count mismatch: json={len(expect_rows)}, html={len(h_rows)}'
         )
     else:
         for i, (jr, hr) in enumerate(zip(expect_rows, h_rows), start=1):
             if jr != hr:
                 errors.append(
-                    f"{uid} (MATRIX) rows[{i}] 与 data-matrix-row-label 不一致: "
-                    f"json={jr!r}, html={hr!r}"
+                    f'{uid} (MATRIX) rows[{i}] differs from data-matrix-row-label: json={jr!r}, html={hr!r}'
                 )
 
     j_cols = _json_cols_sorted(json_q)
     h_cols = _extract_matrix_header_columns(region)
     if len(j_cols) != len(h_cols):
         errors.append(
-            f"{uid} (MATRIX) 列数不一致: json={len(j_cols)}, html={len(h_cols)}"
+            f'{uid} (MATRIX) column count mismatch: json={len(j_cols)}, html={len(h_cols)}'
         )
     else:
         for i, (jc, (hs, ht)) in enumerate(zip(j_cols, h_cols), start=1):
@@ -110,12 +109,10 @@ def validate_matrix_scale_options(json_q: dict, region: str, uid: str) -> list[s
             expect_title = _col_title(jc)
             if hs != expect_score:
                 errors.append(
-                    f"{uid} (MATRIX) columns[{i}].score 与 data-scale-value 不一致: "
-                    f"json={expect_score!r}, html={hs!r}"
+                    f'{uid} (MATRIX) columns[{i}].score differs from data-scale-value: json={expect_score!r}, html={hs!r}'
                 )
             if ht != expect_title:
                 errors.append(
-                    f"{uid} (MATRIX) columns[{i}].columnTitle 与 HTML 不一致: "
-                    f"json={expect_title!r}, html={ht!r}"
+                    f'{uid} (MATRIX) columns[{i}].columnTitle differs from HTML: json={expect_title!r}, html={ht!r}'
                 )
     return errors

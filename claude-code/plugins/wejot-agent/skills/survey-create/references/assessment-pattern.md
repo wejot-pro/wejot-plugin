@@ -48,3 +48,11 @@ The second step injects the intro, result page, step navigation, scoring, no-red
 The result must appear inside the survey before no-redirect persistence. A redirecting submit hides the survey frame, so assessment generation uses `submitAndStay` and writes a string `eval_result`: a numeric string for `sum`, or the selected type title for `dimension`.
 
 Verify valid JSON, run the complete intro-to-result flow, confirm scoring mappings, and ensure the generated assessment suite owns persistence and sharing.
+
+## Follow-up edits and regeneration
+
+Preserve the generated assessment fences `generate_assessment.py injected` (legacy Chinese marker also accepted), `Assessment scaffold CSS` (legacy Chinese alias also accepted), and `EVAL_SHARE BEGIN/END`, as well as the editable CSS/JS area boundaries. Do not delete, rename, translate, or move them.
+
+On rerun, existing assessment fences cause the generator to skip re-injecting its JavaScript, CSS, and share suite. Changing `eval_config.json` therefore does not refresh an already generated assessment's scoring logic; use the config for initial generation, or directly edit the generated scoring/rendering code and its corresponding question references afterward. Do not remove the fences just to force a refresh.
+
+The generated result page must stay inside the survey and persist through `submitAndStay`; a normal redirecting submit hides the survey frame before the result can be used.

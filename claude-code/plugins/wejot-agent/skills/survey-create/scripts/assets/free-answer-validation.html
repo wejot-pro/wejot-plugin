@@ -45,12 +45,12 @@
     var minC = bounds.min;
     var maxC = bounds.max;
     if (minC <= 1 && maxC >= optN) return '';
-    if (minC === maxC) return '需选 ' + minC + ' 项（已选 ' + count + '/' + maxC + '）';
+    if (minC === maxC) return _suiT('choicesExact', { min: minC, max: maxC, count: count });
     if (minC > 1 && maxC < optN) {
-      return '至少选 ' + minC + ' 项，最多 ' + maxC + ' 项（已选 ' + count + '/' + maxC + '）';
+      return _suiT('choicesRange', { min: minC, max: maxC, count: count, optMax: maxC });
     }
-    if (minC > 1) return '至少选 ' + minC + ' 项（已选 ' + count + '）';
-    return '最多选 ' + maxC + ' 项（已选 ' + count + '/' + maxC + '）';
+    if (minC > 1) return _suiT('choicesAtLeast', { min: minC, count: count });
+    return _suiT('choicesAtMost', { max: maxC, count: count, optMax: maxC });
   }
 
   function ensureChoicesHint(q) {
@@ -96,10 +96,10 @@
     var num = qNumStr(q);
     if (count === 0) {
       if (!isRequired(q)) return { ok: true };
-      return { ok: false, msg: '请完成第' + num + '题' };
+      return { ok: false, msg: _suiT('completeQuestion', { n: num }) };
     }
-    if (count < bounds.min) return { ok: false, msg: '第' + num + '题最少选' + bounds.min + '项' };
-    if (count > bounds.max) return { ok: false, msg: '第' + num + '题最多选' + bounds.max + '项' };
+    if (count < bounds.min) return { ok: false, msg: _suiT('minSelect', { n: num, m: bounds.min }) };
+    if (count > bounds.max) return { ok: false, msg: _suiT('maxSelect', { n: num, m: bounds.max }) };
     return { ok: true };
   }
 
@@ -108,7 +108,7 @@
     if (q.querySelector('[data-option].selected')) return { ok: true };
     var a = answerFromState(q);
     if (Array.isArray(a) && a.length > 0) return { ok: true };
-    return { ok: false, msg: '请完成第' + qNumStr(q) + '题' };
+    return { ok: false, msg: _suiT('completeQuestion', { n: qNumStr(q) }) };
   }
 
   function validateTextarea(q) {
@@ -118,12 +118,12 @@
     var minL = parseInt(q.getAttribute('data-min-length') || '0', 10) || 0;
     var maxL = parseInt(q.getAttribute('data-max-length') || '0', 10) || 0;
     if (!isRequired(q) && !val) return { ok: true };
-    if (isRequired(q) && !val) return { ok: false, msg: '请完成第' + qNumStr(q) + '题' };
+    if (isRequired(q) && !val) return { ok: false, msg: _suiT('completeQuestion', { n: qNumStr(q) }) };
     if (minL > 0 && val.length < minL) {
-      return { ok: false, msg: '第' + qNumStr(q) + '题至少输入' + minL + '字' };
+      return { ok: false, msg: _suiT('minInput', { n: qNumStr(q), m: minL }) };
     }
     if (maxL > 0 && val.length > maxL) {
-      return { ok: false, msg: '第' + qNumStr(q) + '题最多输入' + maxL + '字' };
+      return { ok: false, msg: _suiT('maxInput', { n: qNumStr(q), m: maxL }) };
     }
     return { ok: true };
   }
@@ -133,7 +133,7 @@
     if (q.querySelector('[data-scale-value].active')) return { ok: true };
     var a = answerFromState(q);
     if (typeof a === 'number' && !Number.isNaN(a)) return { ok: true };
-    return { ok: false, msg: '请完成第' + qNumStr(q) + '题' };
+    return { ok: false, msg: _suiT('completeQuestion', { n: qNumStr(q) }) };
   }
 
   function validateMatrix(q) {
@@ -142,7 +142,7 @@
     if (!rows.length) return { ok: true };
     for (var i = 0; i < rows.length; i++) {
       if (!rows[i].querySelector('[data-scale-value].active')) {
-        return { ok: false, msg: '请完成第' + qNumStr(q) + '题（每行都需选择）' };
+        return { ok: false, msg: _suiT('completeMatrixRow', { n: qNumStr(q) }) };
       }
     }
     return { ok: true };
@@ -154,7 +154,7 @@
     if (Array.isArray(a) && a.length > 0) return { ok: true };
     var inp = q.querySelector('input[type="file"]');
     if (inp && inp.files && inp.files.length > 0) return { ok: true };
-    return { ok: false, msg: '请完成第' + qNumStr(q) + '题' };
+    return { ok: false, msg: _suiT('completeQuestion', { n: qNumStr(q) }) };
   }
 
   function validateQuestion(q, opts) {
@@ -171,7 +171,7 @@
     else if (isRequired(q)) {
       var a = answerFromState(q);
       if (a == null || (Array.isArray(a) && !a.length) || (typeof a === 'string' && !a.trim())) {
-        result = { ok: false, msg: '请完成第' + qNumStr(q) + '题' };
+        result = { ok: false, msg: _suiT('completeQuestion', { n: qNumStr(q) }) };
       }
     }
     setQuestionError(q, !result.ok);
@@ -199,7 +199,7 @@
       }
     }
     if (firstBad) {
-      if (opts.toast) toast(msg || '请完成所有必填题');
+      if (opts.toast) toast(msg || _suiT('completeAll'));
       if (opts.scroll !== false && firstBad.scrollIntoView) {
         firstBad.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
@@ -228,7 +228,7 @@
         if (checked.length > bounds.max) {
           cb.checked = false;
           e.stopImmediatePropagation();
-          toast('第' + qNumStr(q) + '题最多选' + bounds.max + '项');
+          toast(_suiT('maxSelect', { n: qNumStr(q), m: bounds.max }));
         }
       }
       updateChoicesHint(q);

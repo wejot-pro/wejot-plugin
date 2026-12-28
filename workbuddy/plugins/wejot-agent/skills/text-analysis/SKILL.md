@@ -16,11 +16,11 @@ Optional validation, merge, and report-data scripts are bundled in this skill. U
 
 ## Shared execution contract
 
-1. Establish source, text field, language, population, time range, stable response identifier, permissions, and cleaning status. Fetch fresh WeJot data through `survey-data-fetch` or use a user-supplied authorized file.
+1. Establish source, text field, language, population, time range, stable response identifier, permissions, and cleaning status. Fetch fresh WeJot data through `survey-data-fetch` or use a user-supplied authorized file. If the user supplies records directly in the conversation, persist them to a stable source file before profiling, sampling, or partitioning.
 2. Define and persist the coding frame and output schema before full processing. Keep data-quality labels separate from business-insight labels.
-3. Profile volume before partitioning. Choose full processing, representative random sampling, stratified sampling, or user-confirmed filtering. A material coverage reduction requires explicit user confirmation and disclosure.
+3. Profile volume before partitioning. Up to 200 rows is normal; 200–1,000 rows requires a cost and time warning and confirmation; above 1,000 rows strongly recommend a representative sample of about 500 rows, a stratified sample, or a user filter, and require a second explicit confirmation if the user insists on full analysis. Apply sampling or filtering before partitioning and disclose the final coverage.
 4. Partition the prepared data into bounded batches before semantic analysis. When the host supports independent workers, dispatch batches together; otherwise process the same partitions sequentially. Do not put raw source text in task descriptions when workers can read bounded batch artifacts.
-5. Preserve one output row per stable source identifier. Validate every batch's schema, allowed values, unique identifiers, and input/output coverage. Retry only failed batches; after repeated failure, use a controlled fallback or report the gap.
+5. Preserve one output row per stable source identifier. Validate every batch's schema, allowed values, unique identifiers, and input/output coverage. Retry only failed batches; after two unsuccessful attempts, use a controlled fallback or report the gap.
 6. Merge deterministically and recompute aggregates from merged rows. Review low-confidence cases, label conflicts, rare high-impact issues, and disagreements before synthesis.
 7. Report coding definitions, processed and sampled populations, counts or proportions with denominators, representative permitted evidence, confidence or disagreement, emerging themes, limitations, and actionable next questions or decisions.
 

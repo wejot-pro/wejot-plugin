@@ -1,10 +1,12 @@
 ---
 name: survey-components
-description: Design or revise a specialized WeJot GENERIC question when standard radio, checkbox, text, upload, scale, or matrix-scale types cannot express the requested interaction or answer contract.
+description: Design or revise a specialized WeJot GENERIC question when the standard six types (single choice, multiple choice, text, upload, SCALE rating, MATRIX_SCALE matrix rating) cannot express the requested interaction or answer contract, including Likert, NPS, CES, CSAT, PMF, weight, fill-in-the-blank, matrix fill, dynamic table, date/time, dropdown, multi-level select, region, signature, ranking, MaxDiff, conjoint, and classification.
 
 ---
 
 # Survey Components
+
+Use the survey code and explicit file or artifact references supplied by the user or MCP results. Do not assume a shared workspace root, overwrite another survey's artifacts, or treat local validation as publication.
 
 ## What this skill does
 
@@ -24,11 +26,13 @@ description: Design or revise a specialized WeJot GENERIC question when standard
 
 ## Whole-survey acceptance for GENERIC work
 
-Whenever a task adds, changes, appends, rebuilds, or relocates a GENERIC question—or changes its answer keys, HTML, CSS, JavaScript, sample answer, or statistics chart—maintain a durable TODO describing the requirement source, affected artifacts, expected answer contract, integration points, and acceptance criteria. Reuse an existing questionnaire TODO when one already covers the same work.
+Whenever a task adds, changes, appends, rebuilds, or relocates a GENERIC question—or changes its answer keys, HTML, CSS, JavaScript, sample answer, or statistics chart—maintain a durable TODO describing the requirement source, affected artifacts, expected answer contract, integration points, and acceptance criteria. Reuse an existing survey TODO when one already covers the same work.
 
-After implementation, delegate an independent reviewer when the host supports it. The reviewer must test the complete respondent journey rather than only the custom fragment: standard and GENERIC answers, navigation, required and format validation, answer persistence, submission, coexistence with other questions, and any reporting contract. Give the reviewer the original requirements, current four-artifact bundle, this skill, the matching component rule, and the bundled references needed to evaluate the result.
+Assess the complexity of the GENERIC question itself. A simple one-step selection or straightforward input can be self-checked. Require an independent reviewer when the question involves multi-step interaction, repeated state transitions, or a high-risk contract among `answerKeys`, `getCurrentAnswer()`, `submitAnswer(...)`, and `chartHtml`, or when the user explicitly requests an independent review. Cross-question visibility, jumps, derived answers, randomization, and exposure chains belong to `survey-logic` and do not by themselves make the GENERIC question complex.
 
-Record findings in the TODO, fix failures, and repeat independent review. When no independent reviewer is available, perform the same whole-survey acceptance explicitly and record the limitation. Do not treat fragment-only inspection or structural validation as delivery acceptance.
+The reviewer must test the complete respondent journey rather than only the custom fragment: standard and GENERIC questions, navigation, required and format validation, answer writes, submission, coexistence with other questions, and any reporting contract. Give the reviewer the original requirements, current artifacts, this skill, the matching component rule, and the bundled references needed to evaluate the result.
+
+Record findings in the TODO, fix failures, and repeat independent review after fixes. When no independent reviewer is available, perform the same whole-survey acceptance explicitly and record the limitation. Do not treat fragment-only inspection or structural validation as delivery acceptance.
 
 ## genericScript writing spec (mandatory for all custom question types)
 
@@ -44,7 +48,7 @@ Record findings in the TODO, fix failures, and repeat independent review. When n
 - **Forbidden** in genericScript: wrapping in an IIFE `(function(){...})()`.
 - **Forbidden**: using `document.currentScript` (it is already null at execution time).
 - DOM lookup must go through the outer `wrapper`: `var c=wrapper&&wrapper.querySelector('.gc');`
-- `answerKeys` must match `data-answer-keys`, and keys returned by `getCurrentAnswer()` must be in `answerKeys`. NPS is fixed to `answer`; for other self-built types (not SurveyComponents prebuilt components), prefer Chinese keys (dimension/field/option copy) consistent with `userAnswersSample`; key names must not contain English commas.
+- `answerKeys` must match `data-answer-keys`, and keys returned by `getCurrentAnswer()` must be in `answerKeys`. Preserve the fixed keys of SurveyComponents prebuilt components (for example NPS `answer`). For other self-built types, name new answer JSON keys in the user's conversation language, using meaningful dimension/field/option text; do not default to Chinese in non-Chinese conversations. Keep `answerKeys`, `data-answer-keys`, `userAnswersSample`, submitted answers, and `chartHtml` aligned. Once defined, keep the keys stable when display language changes; preserve existing keys when editing a question. Key names must not contain English commas.
 
 ## If using a prebuilt script to add a custom question, follow this excerpt from [references/minimal_survey_spec.example.json](references/minimal_survey_spec.example.json)
 ```json
@@ -70,7 +74,7 @@ Record findings in the TODO, fix failures, and repeat independent review. When n
       "genericStyle": ".nps-wrap{display:flex;flex-direction:column;gap:12px;width:100%;max-width:719px;margin:0;padding:0;background:0 0;border-radius:0}.nps-label{font-size:14px;line-height:20px;color:var(--text-secondary,#6b7280)}.nps-scale{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.nps-btn{height:44px;border-radius:22px;border:1px solid var(--line-color,#e5e7eb);background:var(--bg-color,#fff);color:var(--text-primary,#111827);font-size:14px;line-height:1;cursor:pointer;transition:all .2s}.nps-btn:hover{border-color:var(--primary-color,#2563eb)}.nps-btn.is-active{background:var(--primary-color,#2563eb);border-color:var(--primary-color,#2563eb);color:#fff}.nps-tip{font-size:12px;line-height:18px;color:var(--text-tertiary,#9ca3af)}",
       "genericHtml": "<div class=\"nps-wrap\" role=\"group\" aria-label=\"NPS 0-10\">\\n  <div class=\"nps-label\">0=Not at all likely, 10=Extremely likely</div>\\n  <div class=\"nps-scale\" data-role=\"nps-scale\">\\n    <button type=\"button\" class=\"nps-btn\" data-nps=\"0\" aria-label=\"0\">0</button><button type=\"button\" class=\"nps-btn\" data-nps=\"5\" aria-label=\"5\">5</button><button type=\"button\" class=\"nps-btn\" data-nps=\"10\" aria-label=\"10\">10</button>\\n  </div>\\n  <div class=\"nps-tip\" data-role=\"nps-tip\" aria-live=\"polite\">Please select</div>\\n</div>",
       "genericScript": "var c=wrapper&&wrapper.querySelector('.gc');if(!c)return;var s=null,sc=c.querySelector('[data-role=\"nps-scale\"]'),tip=c.querySelector('[data-role=\"nps-tip\"]');function getCurrentAnswer(){return typeof s==='number'?{answer:s}:{}}function refreshUI(){var bs=c.querySelectorAll('.nps-btn[data-nps]');for(var i=0;i<bs.length;i++){var v=Number(bs[i].getAttribute('data-nps')),a=v===s;bs[i].classList.toggle('is-active',a);bs[i].setAttribute('aria-pressed',a?'true':'false')}if(tip)tip.textContent=typeof s==='number'?('Selected '+s):'Please select'}if(sc&&!sc._npsBound){sc._npsBound=true;sc.addEventListener('click',function(e){var b=e.target&&e.target.closest('.nps-btn[data-nps]');if(!b)return;s=Number(b.getAttribute('data-nps'));refreshUI();submitAnswer(getCurrentAnswer())})}if(wrapper&&!wrapper._surveyBeforeSubmitBound){wrapper._surveyBeforeSubmitBound=true;window.addEventListener('survey:before-submit',function(){var a=getCurrentAnswer();if(a&&Object.keys(a).length>0)submitAnswer(a)})}refreshUI();",
-      "chartHtml": "<!--\n========== This string holds the custom statistics chart code. Only output the HTML from "Chart section start" to "Chart section end"; do not output the comment section below. ==========\nComment start\n - Purpose: this string is inserted into the survey statistics page (host page) to render the custom question type's statistics chart.\n - Forbidden: must NOT contain <!doctype>, <html>, <head>, <body>, or framework-region script (hasData/applyData, #chart-data-json parsing, etc.); no comments inside the code.\n - Must keep: the two divs #chart-no-data and #chart-content below, and the <script> defining window.renderChart(userAnswers, answerKeys).\n - renderChart: the framework calls it automatically when data exists. Parameters: userAnswers=array of user answer objects (each element is a key-value object; keys are the names in answerKeys, values are the answer values, possibly objects, matching your designed submission data), answerKeys=array of submission keys (matching your designed submission data keys); container show/hide and data parsing are handled by the framework.\n - **Encoding requirements (important!):** strictly follow the **Custom Question Type - Custom Statistics Chart Spec** section in the survey-components SKILL for rendering approach, decision logic, design constraints, and hard limits.\nComment end\n-->\n<!-- Chart section start -->\n<div id=\"chart-no-data\" style=\"text-align: center; color: rgba(0, 0, 0, 0.4); padding: 24px;\">No data</div>\n<div id=\"chart-content\" style=\"display: none; width: 100%;\">\n    <!--\n      Write the chart HTML here (no title etc.; only a suitable chart)\n    -->\n</div>\n<script>\n  window.renderChart = function(userAnswers, answerKeys) {\n    /*\n      Write logic here to render HTML from userAnswers and answerKeys; handle invalid data cases, e.g. 0 as a divisor\n    */\n  };\n</script>\n<!-- Chart section end -->"
+      "chartHtml": "<!--\n========== This string holds the custom statistics chart code. Only output the HTML between the Chart section start and Chart section end comments; do not output the comment section below. ==========\nComment start\n - Purpose: this string is inserted into the survey statistics page (host page) to render the custom question type's statistics chart.\n - Forbidden: must NOT contain <!doctype>, <html>, <head>, <body>, or framework-region script (hasData/applyData, #chart-data-json parsing, etc.); no comments inside the code.\n - Must keep: the two divs #chart-no-data and #chart-content below, and the <script> defining window.renderChart(userAnswers, answerKeys).\n - renderChart: the framework calls it automatically when data exists. Parameters: userAnswers=array of user answer objects (each element is a key-value object; keys are the names in answerKeys, values are the answer values, possibly objects, matching your designed submission data), answerKeys=array of submission keys (matching your designed submission data keys); container show/hide and data parsing are handled by the framework.\n - **Encoding requirements (important!):** strictly follow the **Custom Question Type - Custom Statistics Chart Spec** section in the survey-components SKILL for rendering approach, decision logic, design constraints, and hard limits.\nComment end\n-->\n<!-- Chart section start -->\n<div id=\"chart-no-data\" style=\"text-align: center; color: rgba(0, 0, 0, 0.4); padding: 24px;\">No data</div>\n<div id=\"chart-content\" style=\"display: none; width: 100%;\">\n    <!--\n      Write the chart HTML here (no title etc.; only a suitable chart)\n    -->\n</div>\n<script>\n  window.renderChart = function(userAnswers, answerKeys) {\n    /*\n      Write logic here to render HTML from userAnswers and answerKeys; handle invalid data cases, e.g. 0 as a divisor\n    */\n  };\n</script>\n<!-- Chart section end -->"
     }
   ]
 }
@@ -126,92 +130,92 @@ If a dynamic item belongs to `UNBOUNDED_GENERIC`, `genericScript` only implement
 ### Reference docs per question type
 
 - **Likert scale**
-  - Keywords: "Likert", "matrix scale", "matrix single", "matrix choice", "table single", "table choice", "dimension", "liking"
+  - Keywords: "Likert", "matrix scale", "matrix single", "matrix choice", "table single", "table choice", "dimension", "liking" (中文触发词：量表、矩阵量表、矩阵单选、矩阵选择、表格单选、表格选择、维度、喜好度)
   - Scenario: rating or selecting across multiple dimensions with explicit evaluation levels
   - Read file: `likert/rule.md`
 
 - **NPS**
-  - Keywords: "NPS", "Net Promoter Score", "would you recommend", "recommendation", "recommend to a friend"
+  - Keywords: "NPS", "Net Promoter Score", "would you recommend", "recommendation", "recommend to a friend" (中文触发词：NPS、净推荐值、是否愿意推荐、推荐度、推荐给朋友)
   - Scenario: measuring users' recommendation willingness
   - Read file: `nps/rule.md`
 
 - **CSAT**
-  - Keywords: "CSAT", "satisfaction rating", "are you satisfied", "met expectations", "service rating"
+  - Keywords: "CSAT", "satisfaction rating", "are you satisfied", "met expectations", "service rating" (中文触发词：CSAT、满意度评分、满意吗、符合预期、服务评价)
   - Scenario: measuring immediate satisfaction with a specific product, service, or single interaction
   - Read file: `csat/rule.md`
 
 - **CES**
-  - Keywords: "CES", "effort", "ease", "smoothness", "convenience"
+  - Keywords: "CES", "effort", "ease", "smoothness", "convenience" (中文触发词：CES、费力度、省力程度、顺畅度、便利性)
   - Scenario: measuring how easy it is for users to complete a specific task with a product/service
   - Read file: `ces/rule.md`
 
 - **PMF**
-  - Keywords: "PMF", "40% rule", "disappointment", "missing substitute", "indispensability"
+  - Keywords: "PMF", "40% rule", "disappointment", "missing substitute", "indispensability" (中文触发词：PMF、40%法则、失望度、替代品缺失感、不可或缺性)
   - Scenario: validating whether the product achieves product-market fit, assessing whether it has become users' "must-have"
   - Read file: `pmf/rule.md`
 
 - **Weight/ratio**
-  - Keywords: "weight", "proportion", "allocation", "total 100"
+  - Keywords: "weight", "proportion", "allocation", "total 100" (中文触发词：比重、比例、分配、总分100分)
   - Scenario: allocating weight across multiple options/dimensions summing to a fixed value
   - Read file: `weight/rule.md`
 
 - **Fill-in-the-blank**
-  - Keywords: "fill in", "fill blank", "multi fill", "horizontal fill"
+  - Keywords: "fill in", "fill blank", "multi fill", "horizontal fill" (中文触发词：填写、填空题、多项填空、横向填空)
   - Scenario: collecting personal or text information (name, student ID, age, email, phone, address, etc.)
   - Read file: `fill-blank/rule.md`
 
 - **Matrix fill**
-  - Keywords: "matrix fill", "table fill"
+  - Keywords: "matrix fill", "table fill" (中文触发词：矩阵填空、表格填空)
   - Scenario: multi-field fill in table form
   - Read file: `matrix-fill/rule.md`
 
 - **Dynamic table**
-  - Keywords: "dynamic table", "family members", "multiple members", "submit multiple"
+  - Keywords: "dynamic table", "family members", "multiple members", "submit multiple" (中文触发词：自增表格、家庭成员、多个成员、提交多个)
   - Scenario: collecting data with non-fixed row counts, supporting adding table rows via a button (e.g. family member info collection)
   - Read file: `dynamic-table/rule.md`
 
 - **Date/time**
-  - Keywords: "date", "time", "which day works", "appointment time", "when"
+  - Keywords: "date", "time", "which day works", "appointment time", "when" (中文触发词：日期、时间、哪天方便、预约时间、什么时候)
   - Scenario: selecting or entering a specific date or time
   - Read file: `datetime/rule.md`
 
 - **Dropdown**
-  - Keywords: "dropdown", "select box", "multi-select dropdown"
+  - Keywords: "dropdown", "select box", "multi-select dropdown" (中文触发词：下拉题、下拉框、下拉多选)
   - Scenario: when single/multiple choice questions have too many options
   - Read file: `dropdown/rule.md`
 
 - **Multi-level select**
-  - Keywords: "multi-level dropdown", "cascading select", "cascade selection", "multi-level options"
+  - Keywords: "multi-level dropdown", "cascading select", "cascade selection", "multi-level options" (中文触发词：多级下拉、多级联动、级联选择、多级选项)
   - Scenario: generic cascading selection for **non-geographic** scenarios such as product categories, org structures, subject hierarchies
   - Read file: `cascade/rule.md`
 
 - **Region**
-  - Keywords: "region", "area", "province/city/district", "province-city cascade", "city"
+  - Keywords: "region", "area", "province/city/district", "province-city cascade", "city" (中文触发词：地域、地区、省市区、省市级联、城市)
   - Scenario: **geographic location** scenarios involving province/city/district, regions, dining areas, store locations, etc.
   - Read file: `region/rule.md`
 
 - **Signature**
-  - Keywords: "signature", "sign", "IOU", "contract", "agreement", "ensure legality"
+  - Keywords: "signature", "sign", "IOU", "contract", "agreement", "ensure legality" (中文触发词：签名、签署、签字、借条、合同、协议、保证合法性)
   - Scenario: electronic signature confirmation, usually in legal documents, contracts, and agreements
   - Read file: `signature/rule.md`
 
 - **Ranking**
-  - Keywords: "ranking", "priority order", "arrange in order", "most preferred", "priority"
+  - Keywords: "ranking", "priority order", "arrange in order", "most preferred", "priority" (中文触发词：排序、优先级排序、按顺序排列、最喜好、优先级)
   - Scenario: ordering multiple options
   - Read file: `ranking/rule.md`
 
 - **MaxDiff**
-  - Keywords: "maxdiff", "maximum difference", "MaxDiff"
+  - Keywords: "maxdiff", "maximum difference", "MaxDiff" (中文触发词：maxdiff、最大差异、MaxDiff)
   - Scenario: measuring the relative preference strength across options
   - Read file: `maxdiff/rule.md`
 
 - **Conjoint analysis**
-  - Keywords: "conjoint", "conjoint query", "attribute combination", "parameter combination", "combination", "attribute", "level"
+  - Keywords: "conjoint", "conjoint query", "attribute combination", "parameter combination", "combination", "attribute", "level" (中文触发词：联合分析、联合查询、属性组合、参数组合、组合、属性、水平)
   - Scenario: generating combinations from multiple attributes (each with multiple levels) for users to choose from; product configuration and choice-preference analysis
   - Read file: `conjoint/rule.md`
 
 - **Classification**
-  - Keywords: "classification", "categorize", "group", "distinguish"
+  - Keywords: "classification", "categorize", "group", "distinguish" (中文触发词：分类、归类、分组、区分)
   - Scenario: classifying multiple items into specific categories
   - Read file: `classification/rule.md`
 

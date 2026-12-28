@@ -22,6 +22,10 @@
         },
         "description": {
           "type": "string"
+        },
+        "freeMode": {
+          "type": "boolean",
+          "description": "问卷是否为自由模式；生成脚本会按实际生成模式写入最终产物。"
         }
       },
       "description": "Survey base info; required for full generation, not used in append-question specs."
@@ -62,7 +66,7 @@
               },
               "code": {
                 "type": "string",
-                "description": "Stable question code, unique within the questionnaire"
+                "description": "Stable question code, unique within the survey"
               },
               "description": {
                 "type": "string",
@@ -119,7 +123,7 @@
               },
               "code": {
                 "type": "string",
-                "description": "Stable question code, unique within the questionnaire"
+                "description": "Stable question code, unique within the survey"
               },
               "description": {
                 "type": "string",
@@ -184,7 +188,7 @@
               },
               "code": {
                 "type": "string",
-                "description": "Stable question code, unique within the questionnaire"
+                "description": "Stable question code, unique within the survey"
               },
               "description": {
                 "type": "string",
@@ -238,7 +242,7 @@
               },
               "code": {
                 "type": "string",
-                "description": "Stable question code, unique within the questionnaire"
+                "description": "Stable question code, unique within the survey"
               },
               "description": {
                 "type": "string",
@@ -295,7 +299,7 @@
               },
               "code": {
                 "type": "string",
-                "description": "Stable question code, unique within the questionnaire"
+                "description": "Stable question code, unique within the survey"
               },
               "description": {
                 "type": "string",
@@ -375,7 +379,7 @@
               },
               "code": {
                 "type": "string",
-                "description": "Stable question code, unique within the questionnaire"
+                "description": "Stable question code, unique within the survey"
               },
               "description": {
                 "type": "string",
@@ -478,7 +482,7 @@
               },
               "code": {
                 "type": "string",
-                "description": "Stable question code, unique within the questionnaire"
+                "description": "Stable question code, unique within the survey"
               },
               "description": {
                 "type": "string",

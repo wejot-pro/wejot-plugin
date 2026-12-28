@@ -13,6 +13,8 @@ import json
 import re
 import sys
 
+from utils.standard_logic_markers import count_business_logic_markers, find_business_logic_markers
+
 DEFAULT_LOCALE = "zh-CN"
 FALLBACK_NON_ZH = "en-US"
 
@@ -644,16 +646,15 @@ def load_locale_dict_file(path) -> None:
 
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError("--i18n-dict 文件必须是 {locale: {key: value}} 对象")
+        raise ValueError('--i18n-dict must contain a {locale: {key: value}} object')
     known_keys = set(SURVEY_UI_I18N[FALLBACK_NON_ZH])
     for loc, items in data.items():
         if not isinstance(items, dict):
-            raise ValueError(f"--i18n-dict 的 {loc!r} 必须是 {key: value} 对象")
+            raise ValueError(f'--i18n-dict entry {loc!r} must be a {key: value} object')
         unknown = [k for k in items if k not in known_keys]
         if unknown:
             print(
-                f"[i18n-dict] 警告：{loc} 含未知 key {unknown}，已忽略；"
-                "可用 key 见 references/i18n-dict.example.json",
+                f'[i18n-dict] Warning: {loc} contains unknown keys {unknown}; ignored. See references/i18n-dict.example.json for supported keys',
                 file=sys.stderr,
             )
         register_locale_dict(loc, {k: v for k, v in items.items() if k in known_keys})
@@ -680,9 +681,7 @@ def warn_if_custom_locale_needed(locale: str | None, i18n_dict: str | None) -> N
 
     example = Path(__file__).resolve().parent.parent / "references" / "i18n-dict.example.json"
     print(
-        f"提示：--locale {locale} 不在内置语种内，壳文案将回退 en-US。"
-        "如需自定义该语种壳文案，请加 --i18n-dict {文件}（JSON 结构为 {locale: {key: value}}）；"
-        f"key 清单与韩语示例见 {example}，说明见同目录 i18n-dict.md。",
+        f'Notice: --locale {locale} is not built in; shell UI text will fall back to en-US. To customize this locale, add --i18n-dict {{file}} (JSON structure: {{locale: {{key: value}}}}). See {example} for keys and a Korean example, and i18n-dict.md in the same directory for instructions.',
         file=sys.stderr,
     )
 
@@ -762,20 +761,32 @@ def _js_sui_t() -> str:
 """
 
 
+CONFIG_BEGIN = "/*__SURVEY_UI_CONFIG_BEGIN__*/"
+CONFIG_END = "/*__SURVEY_UI_CONFIG_END__*/"
+
 def inject_survey_ui_i18n(js_content: str, locale: str | None) -> str:
-    """替换 survey-ui.js 中 I18N_BEGIN~I18N_END 之间的字典为指定语种。"""
-    payload = json.dumps(js_dict_for_locale(locale), ensure_ascii=False, indent=2)
-    replacement = f"{I18N_BEGIN}\n  const SURVEY_UI_I18N = {payload}\n  {I18N_END}"
-    new_content, count = re.subn(
-        re.escape(I18N_BEGIN) + r".*?" + re.escape(I18N_END),
-        replacement,
-        js_content,
-        count=1,
-        flags=re.S,
-    )
-    if count == 0:
-        raise ValueError("survey-ui.js 缺少 SURVEY_UI_I18N 注入标记")
-    return new_content
+    """Write per-survey configuration inside the editable region, never the base."""
+    if count_business_logic_markers(js_content) != (1, 1):
+        raise ValueError("Expected a unique business extension region")
+    markers = find_business_logic_markers(js_content)
+    if markers is None:
+        raise ValueError("Invalid business extension region")
+    begin_match, end_match = markers
+    marker = begin_match.group(0)
+    begin = begin_match.end()
+    end = end_match.start()
+    if end < begin:
+        raise ValueError("Invalid business extension region")
+    payload = json.dumps({"locale": locale, "messages": js_dict_for_locale(locale)}, ensure_ascii=False, indent=2)
+    block = f"{CONFIG_BEGIN}\nwindow.SurveyRuntime.configure({payload});\n{CONFIG_END}"
+    pattern = re.escape(CONFIG_BEGIN) + r".*?" + re.escape(CONFIG_END)
+    if CONFIG_BEGIN in js_content or CONFIG_END in js_content:
+        if js_content.count(CONFIG_BEGIN) != 1 or js_content.count(CONFIG_END) != 1:
+            raise ValueError("Invalid survey configuration block")
+        if not begin <= js_content.index(CONFIG_BEGIN) < js_content.index(CONFIG_END) < end:
+            raise ValueError("Survey configuration must be inside the business extension region")
+        return re.sub(pattern, lambda _: block, js_content, count=1, flags=re.S)
+    return js_content.replace(marker, marker + "\n" + block, 1)
 
 
 def free_mode_i18n_prelude(locale: str | None) -> str:

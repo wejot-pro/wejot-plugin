@@ -127,7 +127,7 @@ def _normalize_scale_like(options: Any) -> list[dict[str, Any]]:
 def _extract_generic_script_body(script_text: str) -> str:
     # 优先匹配 generate 模板中外层 try/catch（避免 isValidUrl 等内层 try 截断 AI 脚本）
     outer = re.search(
-        r"try\s*\{([\s\S]*)\}\s*catch\s*\(\s*e\s*\)\s*\{[\s\S]*?console\.error\s*\(\s*['\"]自定义题型脚本执行错误",
+        r"try\s*\{([\s\S]*)\}\s*catch\s*\(\s*e\s*\)\s*\{[\s\S]*?console\.error\s*\(\s*['\"](?:Custom question script execution error|自定义题型脚本执行错误)",
         script_text,
     )
     if outer:
@@ -439,6 +439,7 @@ def rebuild_spec(
         "survey": {
             "title": str(survey.get("title", "")),
             "description": str(survey.get("description", "")),
+            "freeMode": bool(survey.get("freeMode", False)),
         },
         "questions": out_questions,
     }

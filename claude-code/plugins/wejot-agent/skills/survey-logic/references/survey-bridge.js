@@ -1,3 +1,4 @@
+// 20261215-1：合并1203分享配额与1207保存确认、卷内重答，保留双方运行时能力。
 /**
  * Survey Runtime - 问卷运行时环境（合并版）
  * 包含：数据层(survey-core) + 组件加载器(survey-runtime)
@@ -5,7 +6,13 @@
  * 数据层职责：自动绑定题目事件、自动收集答案、提交数据、生成快照、文件上传
  * 组件加载器职责：自动加载组件 JS，设置平台环境
  *
+ * 样本过程校验：宿主下发 sampleProcessQuestions 后，本文件只负责在目标题的答案首次完成或发生变化时，
+ * 把「与最终提交同构」的累计答案 DTO 上报宿主（SAMPLE_PROCESS_ANSWERS_CHANGED）。甄别、配额判定与
+ * 是否继续答题全部由服务端决定，本文件不做任何本地规则求值，也不发非样本信号。
+ *
  * 版本:
+ * 20261215-1（统一分享配额展示、实时刷新与保存确认后的卷内重答）
+ * 20261207-1（自由模式保存确认后请求宿主页开启新一轮；保存回告超时不再视为成功）
  * 20260530-1（矩阵列title 取显示文本并与数字分值分离，rows/columns 用 rowTitle/columnTitle）
  * 20260602-2（修复上传题上传成功后答案缓存未同步到 file input dataset，导致必填校验通过 SurveyApp.getAnswer 读取时误判为空；保留矩阵列title 显示文本与数字分值分离）
  * 20260608-2（基于 20260608-1：collectSurveyData 增加 survey.title/description 收集，仅读 data-title="survey" / data-desc="description"）
@@ -18,27 +25,37 @@
  * 20260730-1（矩阵答案在 DOM fallback 与缓存命中时统一返回 value 行数组）
  * 20260730-2（支持宿主清空预览草稿，并将预览大纲定位转交分页运行时）
  * 20260823-1（支持宿主 postMessage 注入回答端 UI 文案 i18n）
+ * 20260911-1（修复量表题 data-scale-value 读取异常）
+ * 20260914-2（动态矩阵：按完整行结构刷新快照，修复最后一行子节点解析前被提前拍快照）
+ * 20261014-1（样本过程校验版：移除旧版样本必选项本地筛查与 NON_SAMPLE_SIGNAL，改为按 sampleProcessQuestions
+ *             上报累计正式答案 DTO；矩阵题补「全部可见行答完」门控，空答案从累计载荷中摘除；
+ *             文本题只在失焦时上报一次，避免打字过程中的半截文本被 EQ 类判定误杀）
+ * 20261016-1（基于 20261014-1：加入回答端上传提示 i18n、自定义 editorInjectUrl、预览定位与草稿重置）
+ * 20261021-1（随机质量检查题注入版：宿主下发 INIT_QUALITY_CHECK_QUESTIONS 后，本文件按每题
+ *             triggerAfterAnsweredCount 在对应正式题之后注入质检题，并把选项回传 QUALITY_CHECK_ANSWER；
+ *             文字题与音频题共用同一套注入与校验，正确答案与次数判定均留在服务端）
+ * 20261109-1（合并上传提示 i18n、编辑器地址、预览重置与随机质检；保留两侧运行时能力）
  */
 
 // ===== 本地化（宿主 postMessage 注入） =====
-var sbI18n = window.__SURVEY_I18N__ || {};
-window.addEventListener('message', function(e) {
+var sbI18n = window.__SURVEY_I18N__ || {}
+window.addEventListener('message', function (e) {
   if (e.data && e.data.action === 'setSurveyI18n' && e.data.map) {
-    window.__SURVEY_I18N__ = Object.assign({}, window.__SURVEY_I18N__ || {}, e.data.map);
-    sbI18n = window.__SURVEY_I18N__;
+    window.__SURVEY_I18N__ = Object.assign({}, window.__SURVEY_I18N__ || {}, e.data.map)
+    sbI18n = window.__SURVEY_I18N__
   }
-});
+})
 function sbT(key, fallback) {
-  return (sbI18n && sbI18n[key] != null) ? sbI18n[key] : fallback;
+  return (sbI18n && sbI18n[key] != null) ? sbI18n[key] : fallback
 }
 function _sf(key, fallback, params) {
-  let msg = sbT(key, fallback);
+  let msg = sbT(key, fallback)
   if (params) {
-    Object.keys(params).forEach(function(k) {
-      msg = msg.replace(new RegExp('\\{' + k + '\\}', 'g'), params[k]);
-    });
+    Object.keys(params).forEach(function (k) {
+      msg = msg.replace(new RegExp('\\{' + k + '\\}', 'g'), params[k])
+    })
   }
-  return msg;
+  return msg
 }
 
 // ===== 常量 =====
@@ -146,8 +163,8 @@ window.addEventListener('message', async function (e) {
       // 在 MessageChannel 建立后，监听通过 port 发送的消息
       window.messagePort.addEventListener('message', function (event) {
         const data = event.data
-        if (data && data.type === 'INIT_SAMPLE_QUESTIONS') {
-          applySampleQuestionsFromParent(data)
+        if (data && data.type === 'INIT_SAMPLE_PROCESS_QUESTIONS') {
+          applySampleProcessQuestionsFromParent(data)
         }
         if (data && data.type === 'INIT_UPLOAD_CONSTRAINTS') {
           applyUploadConstraintsFromParent(data)
@@ -155,16 +172,41 @@ window.addEventListener('message', async function (e) {
         if (data && data.type === 'INIT_SHARE_URL') {
           if (data.url) _surveyShareUrl = String(data.url)
         }
+        if (data && data.type === 'INIT_QUALITY_CHECK_QUESTIONS') {
+          QualityCheckBridge.init(data.questions)
+        }
+        if (data && data.type === 'QUALITY_CHECK_RESULT') {
+          QualityCheckBridge.result(data)
+        }
+        if (data && data.type === 'QUOTA_DISPLAY_INIT') {
+          QuotaBridge.apply(data.quotaDisplay, data.quotaRefreshFailed)
+        }
+        if (data && data.type === 'QUALITY_CHECK_CLEAR') {
+          QualityCheckBridge.clear()
+        }
       })
       // 必须调用 start() 才能开始接收消息
       window.messagePort.start()
     }
   }
+  // 兼容宿主直接 postMessage（未建立 MessageChannel 时）下发过程题
+  if (e.data && e.data.type === 'INIT_SAMPLE_PROCESS_QUESTIONS') {
+    applySampleProcessQuestionsFromParent(e.data)
+  }
+  // 兼容宿主直接 postMessage（未建立 MessageChannel 时）下发随机质检题
+  if (e.data && e.data.type === 'QUOTA_DISPLAY_INIT') {
+    QuotaBridge.apply(e.data.quotaDisplay, e.data.quotaRefreshFailed)
+  }
+  if (e.data && e.data.type === 'INIT_QUALITY_CHECK_QUESTIONS') {
+    QualityCheckBridge.init(e.data.questions)
+  }
   // 跨域 iframe 无法从宿主页操作 contentDocument，由 iframe 自己加载 editor-inject.js
   if (e.data && e.data.action === 'injectEditor') {
+    restoreFullDynamicMatrixRowsForEditor()
+    installDynamicMatrixEditorVisibilityStyle()
     const existingScript = document.querySelector('script[data-editor-inject]')
     if (existingScript) existingScript.remove()
-    // 优先使用宿主通过 localStorage（wj_editor_inject_url）指定的调试 URL；未设置时回退 CDN 默认。
+    // Allow the host to select a debug/versioned editor injector; keep the CDN as the fallback.
     const injectUrl = (typeof e.data.editorInjectUrl === 'string' && e.data.editorInjectUrl.trim())
       ? e.data.editorInjectUrl
       : 'https://wejot-pro.oss-cn-shenzhen.aliyuncs.com/jscript/editor-inject.js'
@@ -180,20 +222,6 @@ window.addEventListener('message', async function (e) {
       Logger.error('editor-inject.js failed to load')
     }
   }
-  if (e.data && e.data.action === 'scrollTo' && e.data.selector && e.source === window.parent) {
-    if (window._surveyPagination && typeof window._surveyPagination.scrollToQuestion === 'function') {
-      window._surveyPagination.scrollToQuestion(e.data.selector)
-    } else {
-      try {
-        const target = document.querySelector(e.data.selector)
-        if (target) {
-          target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        }
-      } catch (error) {
-        console.error('[survey-core] 问卷大纲定位失败', error)
-      }
-    }
-  }
   if (e.data && e.data.action === 'resetPreview' && e.source === window.parent) {
     let clearedDraft = false
     let success = true
@@ -207,19 +235,19 @@ window.addEventListener('message', async function (e) {
       }
     } catch (error) {
       success = false
-      console.error('[survey-core] 标准问卷草稿清理失败', error)
+      console.error('[survey-core] Failed to clear the standard-survey preview draft', error)
     }
     try {
       if (typeof window.clearFreeAnswerDraft === 'function') {
         await window.clearFreeAnswerDraft()
-        // 自由模式的草稿保存有 120ms 防抖；等待旧任务落盘后再清一次，避免旧答案回写。
+        // Free-mode draft saving is debounced by 120 ms. Clear again after an old task could finish.
         await new Promise(resolve => setTimeout(resolve, 200))
         await window.clearFreeAnswerDraft()
         clearedDraft = true
       }
     } catch (error) {
       success = false
-      console.error('[survey-core] 自由模式问卷草稿清理失败', error)
+      console.error('[survey-core] Failed to clear the free-mode preview draft', error)
     }
     window.parent.postMessage(
       {
@@ -575,27 +603,194 @@ function removeUploadFile(questionUuid, index) {
 const SurveyAnswerState = {
   answers: [], // [{ questionUuid, questionType, value, timestamp }]
   isSubmitting: false,
-  sampleQuestions: null, // { [questionUuid]: string[] } 样本库必选项配置
-  checkboxSampleGuardTimers: {}, // { [questionUuid]: number } debounce 定时器
+  persistedForRestart: false,
+  restartPromise: null,
+  // 样本过程校验：宿主下发的目标题（sampleProcessQuestions 中 source=QUESTION 的部分）
+  sampleProcessTargets: [], // [{ questionUuid }]
+  sampleProcessTargetUuids: null, // Set<string>；null 表示宿主未下发过程题
+  sampleProcessSignature: '', // 上次上报载荷签名，用于去重
+  sampleProcessUnbind: null, // 答案变化订阅的解绑函数
 }
 
-// ===== 样本库筛查 =====
-function applySampleQuestionsFromParent(data) {
-  let { sampleQuestions } = data || {}
-  if (!sampleQuestions) return
+// ===== 样本过程校验（宿主下发目标题；本文件只上报与最终提交同构的累计答案）=====
+/**
+ * 宿主下发需要做过程校验的目标题（sampleProcessQuestions 中 source=QUESTION 的部分）。
+ * 本文件不接收、不存储、不求值任何甄别或配额规则，也不做"答案是否符合条件"的本地判断：
+ * 只负责在目标题答案首次完成或发生变化时，把累计正式答案交给宿主，由宿主调服务端判定。
+ * 支持的过程题型与后端甄别配置一致：单选、多选、文本、量表、矩阵量表。
+ *
+ * @param {Object} data { type: 'INIT_SAMPLE_PROCESS_QUESTIONS', questions: SampleProcessQuestionVo[] }
+ */
+function applySampleProcessQuestionsFromParent(data) {
+  const questions = data && Array.isArray(data.questions) ? data.questions : []
+  SurveyAnswerState.sampleProcessTargets = questions
+    .filter(question => question && question.source === 'QUESTION' && question.questionUuid)
+    .map(question => ({ questionUuid: String(question.questionUuid) }))
+  const targets = SurveyAnswerState.sampleProcessTargets
+  SurveyAnswerState.sampleProcessTargetUuids = targets.length
+    ? new Set(targets.map(target => target.questionUuid))
+    : null
+  SurveyAnswerState.sampleProcessSignature = ''
+  bindSampleProcessAnswerListener()
+  Logger.log(
+    '已注入样本过程题，目标题数:',
+    targets.length,
+    targets.map(target => target.questionUuid),
+  )
+}
 
-  if (typeof sampleQuestions === 'string') {
-    try {
-      sampleQuestions = JSON.parse(sampleQuestions)
-    } catch (err) {
-      Logger.warn('sampleQuestions JSON 解析失败:', err)
-      return
-    }
+function isSampleProcessTarget(questionUuid) {
+  const targets = SurveyAnswerState.sampleProcessTargetUuids
+  return !!targets && targets.has(String(questionUuid || ''))
+}
+
+function sampleProcessQuestionElement(questionUuid) {
+  try {
+    return document.querySelector(`[data-question][data-question-uuid="${CSS.escape(questionUuid)}"]`)
+  } catch (e) {
+    return document.querySelector(`[data-question][data-question-uuid="${questionUuid}"]`)
   }
+}
 
-  if (!sampleQuestions || typeof sampleQuestions !== 'object' || Array.isArray(sampleQuestions)) return
-  SurveyAnswerState.sampleQuestions = sampleQuestions
-  Logger.log('已注入 sampleQuestions，题目数:', Object.keys(sampleQuestions).length)
+/** 矩阵题当前可见行标题：动态矩阵按已暴露集合，静态矩阵按 DOM 可见行 */
+function sampleProcessVisibleMatrixRows(item) {
+  if (!item) return []
+  if (item.getAttribute('data-dynamic-rows') === 'true') {
+    try {
+      const exposure = JSON.parse(item.getAttribute('data-question-item-exposure') || '')
+      if (exposure && exposure.slot === 'matrixRows' && Array.isArray(exposure.items)) {
+        const titles = exposure.items
+          .map(entry => String((entry && (entry.schemaLabel || entry.label)) || '').trim())
+          .filter(Boolean)
+        if (titles.length) return Array.from(new Set(titles))
+      }
+    } catch (e) {}
+  }
+  return Array.from(item.querySelectorAll('[data-survey-role="matrix-row"]'))
+    .filter(row => row.getAttribute('data-logic-visible') !== 'false' && !row.hidden)
+    .map(row => String(row.getAttribute('data-matrix-row-label') || row.getAttribute('data-matrix-row') || '').trim())
+    .filter(Boolean)
+}
+
+/** 文本题兜底直读：基座只在 data-question-type=1 时写答案缓存，多行文本（旧模板 code=3）需从 DOM 读 */
+function sampleProcessDomTextValue(item) {
+  if (!item) return ''
+  const field =
+    item.querySelector('[data-input-type="text"]') || item.querySelector('textarea, input[type="text"]')
+  if (!field) return ''
+  return field.value !== undefined ? String(field.value) : String(field.textContent || '')
+}
+
+/**
+ * 目标题当前的同构答案数据体；未形成完整答案时返回 null（该题从本次载荷中摘除，避免半截答案参与判定）。
+ *
+ * @param {string} questionUuid
+ * @returns {Object|null} 与最终提交同构的 SurveyAnswerBaseDto
+ */
+function sampleProcessAnswerData(questionUuid) {
+  const item = sampleProcessQuestionElement(questionUuid)
+  if (!item) return null
+  const questionType = Number(item.getAttribute('data-question-type') || '0')
+  const cached = SurveyAnswerState.answers.find(answer => answer.questionUuid === questionUuid)
+  const cachedValue = cached ? cached.value : null
+
+  if (questionType === QUESTION_TYPES.RADIO || questionType === QUESTION_TYPES.CHECKBOX) {
+    const data = buildAnswerData(questionUuid, questionType, cachedValue, item)
+    return data.options && data.options.length > 0 ? data : null
+  }
+  if (questionType === QUESTION_TYPES.TEXTAREA || questionType === 3) {
+    const text = typeof cachedValue === 'string' ? cachedValue : sampleProcessDomTextValue(item)
+    return text.trim() ? { questionUuid, questionType: 'TEXTAREA', value: text, textId: null } : null
+  }
+  if (questionType === QUESTION_TYPES.SCALE) {
+    const data = buildAnswerData(questionUuid, questionType, cachedValue, item)
+    return _isValidSubmitScore(data.score) ? data : null
+  }
+  if (questionType === QUESTION_TYPES.MATRIX_SCALE) {
+    const rows = Array.isArray(cachedValue) ? cachedValue : []
+    if (rows.length === 0) return null
+    const expectedRows = sampleProcessVisibleMatrixRows(item)
+    const answeredRows = new Set(
+      rows.map(row => String((row && row.rowTitle) || '').trim()).filter(Boolean),
+    )
+    // 矩阵必须"当前可见行全部答完"才算完整答案：基座每答一行就派发一次，半截数组不能上报
+    if (expectedRows.length > 0 && !expectedRows.every(rowTitle => answeredRows.has(rowTitle))) return null
+    const data = buildAnswerData(questionUuid, questionType, rows, item)
+    return data.matrixScaleAnswers && data.matrixScaleAnswers.length > 0 ? data : null
+  }
+  return null
+}
+
+/** 累计答案载荷：只包含当前已形成完整答案的目标题 */
+function collectSampleProcessAnswers() {
+  const surveyAnswers = []
+  SurveyAnswerState.sampleProcessTargets.forEach(target => {
+    const data = sampleProcessAnswerData(target.questionUuid)
+    if (data) surveyAnswers.push({ data })
+  })
+  return surveyAnswers
+}
+
+/**
+ * 上报累计答案；与上次载荷相同时不重复上报。
+ *
+ * @param {string} changedQuestionUuid 本次变化的题目 UUID
+ */
+function reportSampleProcessAnswers(changedQuestionUuid) {
+  if (!SurveyAnswerState.sampleProcessTargetUuids) return
+  const surveyAnswers = collectSampleProcessAnswers()
+  const signature = JSON.stringify(surveyAnswers)
+  if (signature === SurveyAnswerState.sampleProcessSignature) return
+  SurveyAnswerState.sampleProcessSignature = signature
+  const payload = {
+    type: 'SAMPLE_PROCESS_ANSWERS_CHANGED',
+    changedQuestionUuid: String(changedQuestionUuid || ''),
+    surveyAnswers,
+  }
+  if (window.messagePort) window.messagePort.postMessage(payload)
+  else window.parent.postMessage(payload, '*')
+  Logger.log('已上报样本过程答案:', changedQuestionUuid, surveyAnswers.length)
+}
+
+/** 文本类题型（单行/多行实测都是 1，旧模板多行为 3）：只有失焦才算"答案写完" */
+const SAMPLE_PROCESS_TEXT_QUESTION_TYPES = [1, 3]
+
+function isSampleProcessTextQuestionType(type) {
+  return SAMPLE_PROCESS_TEXT_QUESTION_TYPES.indexOf(Number(type)) >= 0
+}
+
+/**
+ * 订阅目标题答案变化。
+ * - 单选/多选/量表/矩阵/自定义组件：基座写答案缓存后派发 surveyAnswerChanged，一次交互即一次完整答案；
+ * - 文本题：只在失焦（用户认为这题写完）上报一次。基座对 type=1 是每次 input 都写缓存并派发事件，
+ *   若在这里放行，打字过程就会把半截文本当最终答案上报——文本甄别符含 EQ，
+ *   半截值几乎必然判不中而被直接拒绝。多行文本（旧模板 code=3）不写缓存，同样走失焦。
+ */
+function bindSampleProcessAnswerListener() {
+  if (SurveyAnswerState.sampleProcessUnbind) return
+  const answerHandler = event => {
+    const detail = event && event.detail ? event.detail : {}
+    if (!isSampleProcessTarget(detail.questionUuid)) return
+    if (isSampleProcessTextQuestionType(detail.questionType)) return
+    reportSampleProcessAnswers(detail.questionUuid)
+  }
+  const textBlurHandler = event => {
+    const field =
+      event.target && event.target.closest ? event.target.closest('[data-input-type="text"]') : null
+    const item = field && field.closest ? field.closest('[data-question]') : null
+    if (!item) return
+    const questionUuid = String(item.getAttribute('data-question-uuid') || '')
+    if (!isSampleProcessTarget(questionUuid)) return
+    if (!isSampleProcessTextQuestionType(item.getAttribute('data-question-type'))) return
+    reportSampleProcessAnswers(questionUuid)
+  }
+  document.addEventListener('surveyAnswerChanged', answerHandler)
+  // blur 不冒泡，必须用捕获阶段监听才能代理到 document
+  document.addEventListener('blur', textBlurHandler, true)
+  SurveyAnswerState.sampleProcessUnbind = function () {
+    document.removeEventListener('surveyAnswerChanged', answerHandler)
+    document.removeEventListener('blur', textBlurHandler, true)
+  }
 }
 
 /**
@@ -657,127 +852,6 @@ function applyUploadConstraintsFromParent(data) {
     patched += 1
   })
   Logger.log('已注入 uploadConstraints，命中题目数:', patched, '/', uuids.length)
-}
-
-/**
- * 检查单个单选题是否满足样本要求的允许项（或关系）
- * @param {HTMLElement} questionItem
- * @returns {boolean}
- */
-function _checkOneRadioQuestionSampleRequirement(questionItem) {
-  const sampleQuestions = SurveyAnswerState.sampleQuestions
-  if (sampleQuestions == null || !questionItem) return true
-  const questionId = questionItem.getAttribute('data-question-uuid')
-  if (!questionId) return true
-  const sampleOptions = sampleQuestions[questionId]
-  if (!Array.isArray(sampleOptions) || sampleOptions.length === 0) return true
-
-  const input = questionItem.querySelector('input[type="radio"]:checked')
-  if (!input) return true
-  let opt = input.closest('[data-option]')
-  if (!opt && input.parentElement && input.parentElement.hasAttribute('data-option')) {
-    opt = input.parentElement
-  }
-  const selectedOption = opt ? getOptionLabelText(opt) : input.value
-  return sampleOptions.includes(selectedOption)
-}
-
-/**
- * 批量检查指定范围内的单选题样本要求
- * @param {HTMLElement} [rootEl]
- * @returns {boolean}
- */
-function _checkRadioSampleRequirements(rootEl) {
-  const sampleQuestions = SurveyAnswerState.sampleQuestions
-  if (sampleQuestions == null) return true
-  const root = rootEl || document
-
-  const items = root.querySelectorAll ? Array.from(root.querySelectorAll('[data-question]')) : []
-  if (root.matches && root.matches('[data-question]')) items.unshift(root)
-
-  for (const item of items) {
-    const type = Number(item.getAttribute('data-question-type') || '0')
-    if (type !== QUESTION_TYPES.RADIO) continue
-    if (!_checkOneRadioQuestionSampleRequirement(item)) return false
-  }
-  return true
-}
-
-/**
- * 检查单个多选题是否满足样本要求的必选项（且关系）
- * @param {HTMLElement} questionItem
- * @returns {boolean}
- */
-function _checkOneCheckboxQuestionSampleRequirement(questionItem) {
-  const sampleQuestions = SurveyAnswerState.sampleQuestions
-  if (sampleQuestions == null || !questionItem) return true
-  const questionId = questionItem.getAttribute('data-question-uuid')
-  if (!questionId) return true
-  const sampleOptions = sampleQuestions[questionId]
-  if (!Array.isArray(sampleOptions) || sampleOptions.length === 0) return true
-
-  const selectedOptions = []
-  questionItem.querySelectorAll('input[type="checkbox"]:checked').forEach(input => {
-    const opt = input.closest('[data-option]')
-    const label = opt ? getOptionLabelText(opt) : input.value
-    selectedOptions.push(label)
-  })
-  const missingRequired = sampleOptions.some(req => !selectedOptions.includes(req))
-  return !missingRequired
-}
-
-/**
- * 批量检查指定范围内的多选题样本要求
- * @param {HTMLElement} [rootEl]
- * @returns {boolean}
- */
-function _checkCheckboxSampleRequirements(rootEl) {
-  const sampleQuestions = SurveyAnswerState.sampleQuestions
-  if (sampleQuestions == null) return true
-  const root = rootEl || document
-
-  const items = root.querySelectorAll ? Array.from(root.querySelectorAll('[data-question]')) : []
-  if (root.matches && root.matches('[data-question]')) items.unshift(root)
-
-  for (const item of items) {
-    const type = Number(item.getAttribute('data-question-type') || '0')
-    if (type !== QUESTION_TYPES.CHECKBOX) continue
-    if (!_checkOneCheckboxQuestionSampleRequirement(item)) return false
-  }
-  return true
-}
-
-/**
- * 批量检查指定范围内的样本要求
- * @param {HTMLElement} [rootEl]
- * @returns {boolean}
- */
-function _checkSampleRequirements(rootEl) {
-  return _checkRadioSampleRequirements(rootEl) && _checkCheckboxSampleRequirements(rootEl)
-}
-
-/**
- * 调度样本缺失信号发送（debounce）
- * @param {string} questionId
- * @param {boolean} missingRequired
- * @param {number} [delayMs]
- */
-function _scheduleCheckboxSampleGuard(questionId, missingRequired, delayMs) {
-  if (!questionId) return
-  const ms = Number.isFinite(delayMs) && delayMs >= 0 ? delayMs : 1500
-  const timers = SurveyAnswerState.checkboxSampleGuardTimers
-  if (timers[questionId]) {
-    clearTimeout(timers[questionId])
-    delete timers[questionId]
-  }
-  if (!missingRequired) return
-  timers[questionId] = setTimeout(() => {
-    const q = document.querySelector(`[data-question-uuid="${CSS.escape(questionId)}"]`)
-    if (q && !_checkOneCheckboxQuestionSampleRequirement(q)) {
-      API.sendNonSampleSignal()
-    }
-    delete timers[questionId]
-  }, ms)
 }
 
 // ===== 答案读取器（按题型）=====
@@ -1036,17 +1110,9 @@ function autoBindQuestions() {
     if (type === QUESTION_TYPES.RADIO && input.type === 'radio' && input.checked) {
       const answer = AnswerReader.radio(item)
       if (answer) saveAnswerLocal(item.getAttribute('data-question-uuid'), type, answer)
-      // 样本库筛查：单选题选后立即检查
-      if (!_checkOneRadioQuestionSampleRequirement(item)) {
-        API.sendNonSampleSignal()
-      }
     } else if (type === QUESTION_TYPES.CHECKBOX && input.type === 'checkbox') {
       const answer = AnswerReader.checkbox(item)
       if (answer) saveAnswerLocal(item.getAttribute('data-question-uuid'), type, answer)
-      // 样本库筛查：多选题选后实时检查
-      const questionId = item.getAttribute('data-question-uuid')
-      const missingRequired = !_checkOneCheckboxQuestionSampleRequirement(item)
-      _scheduleCheckboxSampleGuard(questionId, missingRequired)
     }
   })
 
@@ -1270,6 +1336,7 @@ const API = {
   },
 
   async updateAnswers(answers, originSurveyAnswer, evalResult) {
+    if (!(await QualityCheckBridge.beforeSubmit())) return
     const payload = {
       type: 'SUBMIT',
       answers,
@@ -1285,13 +1352,16 @@ const API = {
   /**
    * 无刷新落库：把答案持久化到后端，但不触发宿主隐藏 iframe / 跳转完成页。
    * 与 updateAnswers 的唯一区别是消息类型 'SUBMIT_NO_REDIRECT'，宿主收到后只落库、保持卷内停留。
-   * 宿主若实现了回告会发回 'SUBMIT_NO_REDIRECT_RESULT'；未实现时本方法 2.5s 后按已发送处理，绝不卡死。
+   * 宿主通过 'SUBMIT_NO_REDIRECT_RESULT' 确认保存；2.5s 未收到回告返回失败，禁止据此开启新轮次。
    * @param {Array} answers
    * @param {string} originSurveyAnswer
    * @param {string} [evalResult] 评测结果展示字符串
    * @returns {Promise<{success:boolean, pending?:boolean, err?:string}>}
    */
-  persistAnswers(answers, originSurveyAnswer, evalResult) {
+  async persistAnswers(answers, originSurveyAnswer, evalResult) {
+    if (!(await QualityCheckBridge.beforeSubmit())) {
+      return { success: false, err: '请先完成平台必答检查' }
+    }
     const payload = {
       type: 'SUBMIT_NO_REDIRECT',
       answers,
@@ -1324,17 +1394,11 @@ const API = {
         if (settled) return
         settled = true
         cleanup()
-        resolve({ success: true, pending: true })
+        resolve({ success: false, pending: true, err: 'save_ack_timeout' })
       }, 2500)
     })
   },
 
-  sendNonSampleSignal() {
-    const payload = { type: 'NON_SAMPLE_SIGNAL', timestamp: Date.now() }
-    if (window.messagePort) window.messagePort.postMessage(payload)
-    else window.parent.postMessage(payload, '*')
-    Logger.log('已发送 NON_SAMPLE_SIGNAL')
-  },
 }
 
 // ===== 生成答题快照 HTML =====
@@ -1532,6 +1596,84 @@ function sanitizeSubmitRows(rows) {
   })
 }
 
+/**
+ * 按题型把答案缓存值转成正式答案数据体（SurveyAnswerBaseDto）。
+ *
+ * 最终提交（buildSubmitData）与样本过程校验（sampleProcessAnswerData）共用本函数，
+ * 保证「过程校验上报的答案」与「最终提交的答案」结构完全一致，避免两处判定口径漂移。
+ *
+ * @param {string} questionUuid
+ * @param {number} typeNum 题型数字码
+ * @param {*} value 答案缓存值
+ * @param {HTMLElement} item 题目根节点
+ * @returns {Object} 答案数据体（不含内容时只带 questionUuid/questionType）
+ */
+function buildAnswerData(questionUuid, typeNum, value, item) {
+  const data = {
+    questionUuid,
+    questionType: TYPE_ENUM_MAP[typeNum] || 'GENERIC',
+  }
+
+  if (typeNum === QUESTION_TYPES.RADIO) {
+    if (value && value.optionValue) {
+      // "其它"选项：value 为用户输入文本，optionValue 保持原值
+      const optValue = value.otherText != null ? value.otherText : value.optionValue
+      data.options = [{ label: value.schemaLabel || value.value || value.optionValue, value: optValue, selected: true }]
+    } else if (value && value.value) {
+      // fallback：optionValue 缺失时，用 value 兜底，确保数据不丢失
+      data.options = [{ label: value.value, selected: true }]
+    }
+  } else if (typeNum === QUESTION_TYPES.CHECKBOX) {
+    if (value && Array.isArray(value.optionValues)) {
+      data.options = value.optionValues.map((optVal, idx) => {
+        const label = (Array.isArray(value.value) ? value.value[idx] : null) || optVal
+        const schemaLabel = Array.isArray(value.schemaLabels) ? value.schemaLabels[idx] : null
+        const otherText = Array.isArray(value.otherTexts) ? value.otherTexts[idx] : null
+        // "其它"选项：value 为用户输入文本（空字符串也要保留，不能 fallback 到 optVal）
+        const optValue = otherText != null ? otherText : optVal
+        return {
+          label: schemaLabel || label,
+          value: optValue,
+          selected: true,
+        }
+      })
+    }
+  } else if (typeNum === QUESTION_TYPES.TEXTAREA) {
+    data.value = typeof value === 'string' ? value : ''
+    data.textId = null
+  } else if (typeNum === QUESTION_TYPES.SCALE) {
+    data.scaleId = null
+    data.score = Number.parseFloat(value) || null
+  } else if (typeNum === QUESTION_TYPES.MATRIX_SCALE) {
+    if (Array.isArray(value) && value.length > 0) {
+      data.matrixScaleAnswers = value.map(row => ({
+        rowTitle: row.rowTitle || '',
+        score: Number.isNaN(Number.parseFloat(row.score)) ? null : Number.parseFloat(row.score),
+      }))
+    }
+    if (isDynamicMatrixQuestion(item)) {
+      data.activeRowTitles = readActiveMatrixRowTitles(item)
+    }
+  } else if (typeNum === QUESTION_TYPES.UPLOAD) {
+    if (Array.isArray(value) && value.length > 0) {
+      data.files = value.map(file => {
+        if (typeof file === 'string') {
+          return { url: file, fileName: file.split('/').pop() || '' }
+        }
+        return {
+          url: file.url || '',
+          fileName: file.name || file.fileName || (file.url || '').split('/').pop() || '',
+        }
+      })
+    }
+  } else if (typeNum === QUESTION_TYPES.GENERIC) {
+    data.genericId = null
+    data.answerData = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value || '{}')
+  }
+
+  return data
+}
+
 // ===== 构建提交数据 =====
 function buildSubmitData() {
   const submitData = []
@@ -1546,72 +1688,7 @@ function buildSubmitData() {
     )
       return
 
-    const typeNum = Number(answer.questionType)
-    const typeEnum = TYPE_ENUM_MAP[typeNum] || 'GENERIC'
-    const value = answer.value
-    const data = {
-      questionUuid: answer.questionUuid,
-      questionType: typeEnum,
-    }
-
-    if (typeNum === QUESTION_TYPES.RADIO) {
-      if (value && value.optionValue) {
-        // "其它"选项：value 为用户输入文本，optionValue 保持原值
-        const optValue = value.otherText != null ? value.otherText : value.optionValue
-        data.options = [{ label: value.schemaLabel || value.value || value.optionValue, value: optValue, selected: true }]
-      } else if (value && value.value) {
-        // fallback：optionValue 缺失时，用 value 兜底，确保数据不丢失
-        data.options = [{ label: value.value, selected: true }]
-      }
-    } else if (typeNum === QUESTION_TYPES.CHECKBOX) {
-      if (value && Array.isArray(value.optionValues)) {
-        data.options = value.optionValues.map((optVal, idx) => {
-          const label = (Array.isArray(value.value) ? value.value[idx] : null) || optVal
-          const schemaLabel = Array.isArray(value.schemaLabels) ? value.schemaLabels[idx] : null
-          const otherText = Array.isArray(value.otherTexts) ? value.otherTexts[idx] : null
-          // "其它"选项：value 为用户输入文本（空字符串也要保留，不能 fallback 到 optVal）
-          const optValue = otherText != null ? otherText : optVal
-          return {
-            label: schemaLabel || label,
-            value: optValue,
-            selected: true,
-          }
-        })
-      }
-    } else if (typeNum === QUESTION_TYPES.TEXTAREA) {
-      data.value = typeof value === 'string' ? value : ''
-      data.textId = null
-    } else if (typeNum === QUESTION_TYPES.SCALE) {
-      data.scaleId = null
-      data.score = Number.parseFloat(value) || null
-    } else if (typeNum === QUESTION_TYPES.MATRIX_SCALE) {
-      if (Array.isArray(value) && value.length > 0) {
-        data.matrixScaleAnswers = value.map(item => ({
-          rowTitle: item.rowTitle || '',
-          score: Number.parseFloat(item.score) || null,
-        }))
-      }
-      if (isDynamicMatrixQuestion(item)) {
-        data.activeRowTitles = readActiveMatrixRowTitles(item)
-      }
-    } else if (typeNum === QUESTION_TYPES.UPLOAD) {
-      if (Array.isArray(value) && value.length > 0) {
-        data.files = value.map(file => {
-          if (typeof file === 'string') {
-            return { url: file, fileName: file.split('/').pop() || '' }
-          }
-          return {
-            url: file.url || '',
-            fileName: file.name || file.fileName || (file.url || '').split('/').pop() || '',
-          }
-        })
-      }
-    } else if (typeNum === QUESTION_TYPES.GENERIC) {
-      data.genericId = null
-      data.answerData = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value || '{}')
-    }
-
-    submitData.push({ data })
+    submitData.push({ data: buildAnswerData(answer.questionUuid, Number(answer.questionType), answer.value, item) })
   })
   return submitData
 }
@@ -1679,12 +1756,6 @@ window.SurveyDataBridge = {
     if (SurveyAnswerState.isSubmitting) return
     SurveyAnswerState.isSubmitting = true
     try {
-      // 样本库筛查：提交前整卷校验
-      if (!_checkSampleRequirements(document)) {
-        API.sendNonSampleSignal()
-        throw new Error(sbT('SurveyRuntime.Sample Screen Failed', '样本筛查未通过：存在未满足样本要求的题目'))
-      }
-
       // 触发提交前事件（自定义题可在此补数）
       window.dispatchEvent(new CustomEvent('survey:before-submit'))
       await new Promise(r => setTimeout(r, 50))
@@ -1727,6 +1798,45 @@ window.SurveyDataBridge = {
    * @param {boolean}[opts.snapshot=true] 是否生成答题快照（评测一般可设 false 省开销）
    * @returns {Promise<{success:boolean, pending?:boolean, err?:string}>}
    */
+  /** Request host-owned new-round initialization. Success means accepted, not ready. */
+  requestRestart() {
+    if (SurveyAnswerState.restartPromise) return SurveyAnswerState.restartPromise
+    if (SurveyAnswerState.isSubmitting || !SurveyAnswerState.persistedForRestart) {
+      return Promise.resolve({ success: false, err: 'save_not_confirmed' })
+    }
+    const port = window.messagePort
+    if (!port) return Promise.resolve({ success: false, err: 'host_channel_not_ready' })
+    SurveyAnswerState.restartPromise = (async function () {
+      try {
+        if (typeof window.clearFreeAnswerDraft === 'function') await window.clearFreeAnswerDraft()
+        if (window.SurveyRuntime && typeof window.SurveyRuntime.clearLocalDraft === 'function') {
+          await window.SurveyRuntime.clearLocalDraft()
+        }
+        const requestId = 'restart-' + Date.now() + '-' + Math.random().toString(36).slice(2)
+        return await new Promise(resolve => {
+          let timer
+          function finish(result) {
+            clearTimeout(timer)
+            port.removeEventListener('message', onMessage)
+            resolve(result)
+          }
+          function onMessage(event) {
+            const d = event.data
+            if (d && d.type === 'RESTART_ANSWERING_RESULT' && d.requestId === requestId) {
+              finish({ success: d.success === true, accepted: d.success === true, err: d.err })
+            }
+          }
+          port.addEventListener('message', onMessage)
+          timer = setTimeout(() => finish({ success: false, err: 'restart_ack_timeout' }), 5000)
+          port.postMessage({ type: 'RESTART_ANSWERING', requestId })
+        })
+      } catch (error) {
+        return { success: false, err: String(error && error.message || error) }
+      }
+    })().finally(() => { SurveyAnswerState.restartPromise = null })
+    return SurveyAnswerState.restartPromise
+  },
+
   async submitAndStay(opts) {
     opts = opts || {}
     if (SurveyAnswerState.isSubmitting) return { success: false, err: 'submitting' }
@@ -1747,7 +1857,8 @@ window.SurveyDataBridge = {
       }
 
       const ack = await API.persistAnswers(submitData, html || '', resolveEvalDisplay(opts))
-      return ack || { success: true }
+      SurveyAnswerState.persistedForRestart = !!(ack && ack.success && !ack.pending)
+      return ack || { success: false, err: 'missing_save_ack' }
     } catch (err) {
       Logger.error('无刷新提交失败:', err)
       return { success: false, err: String((err && err.message) || err) }
@@ -1864,21 +1975,6 @@ window.SurveyDataBridge = {
     return result
   },
 
-  /**
-   * 检查指定范围内的样本要求是否满足
-   * @param {HTMLElement} [rootEl] - 检查范围，默认整篇文档
-   * @returns {boolean}
-   */
-  checkSampleRequirements(rootEl) {
-    return _checkSampleRequirements(rootEl)
-  },
-
-  /**
-   * 发送非样本信号（供外部或宿主页调用）
-   */
-  sendNonSampleSignal() {
-    API.sendNonSampleSignal()
-  },
 }
 
 // ===== SurveyApp API（从 survey-ui.js 迁移到 runtime，避免 LLM 重写 survey-ui.js 时丢失基础设施） =====
@@ -2265,7 +2361,7 @@ function collectSurveyData() {
           const scTitle = normalizeCollectedText(sc.textContent) || scaleValue
           options.push({
             title: scTitle,
-            score: Number.parseFloat(scaleValue) || scIdx + 1,
+            score: Number.isNaN(Number.parseFloat(scaleValue)) ? scIdx + 1 : Number.parseFloat(scaleValue),
             sort: scIdx + 1,
           })
         })
@@ -2342,7 +2438,7 @@ function collectSurveyData() {
             const colTitle = normalizeCollectedText(col.textContent) || scaleValue
             columns.push({
               columnTitle: colTitle,
-              score: Number.parseFloat(scaleValue) || colIdx + 1,
+              score: Number.isNaN(Number.parseFloat(scaleValue)) ? colIdx + 1 : Number.parseFloat(scaleValue),
               sort: colIdx + 1,
             })
           })
@@ -2368,17 +2464,278 @@ function collectSurveyData() {
 }
 
 // ===== 初始化 =====
+const MATRIX_BRIDGE_LOG_PREFIX = '[MatrixEditBridge]'
+const MATRIX_ROW_TEMPLATE_SELECTOR = 'template[data-survey-role="matrix-row-template"]'
+const MATRIX_ROW_SELECTOR = '[data-survey-role="matrix-row"]'
+const MATRIX_GROUP_SELECTOR = '[data-survey-role="matrix-group"]'
+const MATRIX_EDIT_STYLE_ID = 'survey-bridge-dynamic-matrix-edit-style'
+
+let dynamicMatrixRowsRestoredForEditor = false
+let dynamicMatrixTemplateObserver = null
+let dynamicMatrixTemplateFinalized = false
+const maxDynamicMatrixRowSnapshots = new WeakMap()
+
+function getDynamicMatrixQuestions() {
+  return Array.prototype.slice.call(
+    document.querySelectorAll('[data-question][data-dynamic-rows="true"]'),
+  )
+}
+
+function getMatrixGroup(question) {
+  return question ? question.querySelector(MATRIX_GROUP_SELECTOR) : null
+}
+
+function getMatrixRows(question) {
+  const group = getMatrixGroup(question)
+  return group ? Array.prototype.slice.call(group.querySelectorAll(MATRIX_ROW_SELECTOR)) : []
+}
+
+function getMatrixRowsContainer(question) {
+  const group = getMatrixGroup(question)
+  if (!group) return null
+
+  const liveRow = group.querySelector(MATRIX_ROW_SELECTOR)
+  if (liveRow && liveRow.parentElement) return liveRow.parentElement
+
+  return (
+    group.querySelector('[data-survey-role="matrix-body"]') ||
+    group.querySelector('[data-survey-role="matrix-scroll"] > .matrix-body') ||
+    group.querySelector('.matrix-body') ||
+    group.querySelector('.matrix-body-scroll') ||
+    group
+  )
+}
+
+function getMatrixRowTemplate(question) {
+  return question ? question.querySelector(MATRIX_ROW_TEMPLATE_SELECTOR) : null
+}
+
+/**
+ * 用当前真实 DOM 中的全部动态矩阵行刷新唯一模板。
+ *
+ * 解析期可能分多次观察到 1、2、...、N 行；同一行元素也可能先出现、后补子节点。
+ * 因此行数相同时还要比较 outerHTML 结构，确保最后一行解析完整后才停止刷新。
+ * survey-ui.js 随后按 exposure 删行时，模板已经不受 document 查询影响。
+ */
+function captureFullDynamicMatrixRows() {
+  getDynamicMatrixQuestions().forEach(function (question) {
+    try {
+      const uuid = question.getAttribute('data-question-uuid') || '(unknown)'
+      const liveRows = getMatrixRows(question)
+      if (liveRows.length === 0) return
+
+      const previousSnapshot = maxDynamicMatrixRowSnapshots.get(question)
+      if (previousSnapshot && liveRows.length < previousSnapshot.count) return
+
+      const signature = liveRows.map(function (row) {
+        return row.outerHTML
+      }).join('\u0000')
+      if (
+        previousSnapshot &&
+        liveRows.length === previousSnapshot.count &&
+        signature === previousSnapshot.signature
+      ) {
+        return
+      }
+
+      const group = getMatrixGroup(question)
+      if (!group) {
+        Logger.warn(MATRIX_BRIDGE_LOG_PREFIX, 'snapshot-skipped', 'uuid=' + uuid, 'missing matrix group')
+        return
+      }
+
+      const templates = Array.prototype.slice.call(
+        question.querySelectorAll(MATRIX_ROW_TEMPLATE_SELECTOR),
+      )
+      const template = templates.shift() || document.createElement('template')
+      templates.forEach(function (duplicate) {
+        duplicate.remove()
+      })
+
+      while (template.content.firstChild) template.content.removeChild(template.content.firstChild)
+      liveRows.forEach(function (row) {
+        template.content.appendChild(row.cloneNode(true))
+      })
+
+      template.setAttribute('data-survey-role', 'matrix-row-template')
+      template.setAttribute('data-bridge-full-matrix-snapshot', 'true')
+      if (!template.parentNode) group.appendChild(template)
+
+      maxDynamicMatrixRowSnapshots.set(question, {
+        count: liveRows.length,
+        signature: signature,
+      })
+      const templateRows = template.content.querySelectorAll(MATRIX_ROW_SELECTOR).length
+      Logger.log(
+        MATRIX_BRIDGE_LOG_PREFIX,
+        'snapshot',
+        'uuid=' + uuid,
+        'liveRows=' + liveRows.length,
+        'templateRows=' + templateRows,
+      )
+    } catch (e) {
+      Logger.warn(
+        MATRIX_BRIDGE_LOG_PREFIX,
+        'snapshot-failed',
+        'uuid=' + (question.getAttribute('data-question-uuid') || '(unknown)'),
+        e && e.message,
+      )
+    }
+  })
+}
+
+function logMissingDynamicMatrixSnapshots() {
+  getDynamicMatrixQuestions().forEach(function (question) {
+    const liveRows = getMatrixRows(question).length
+    const template = getMatrixRowTemplate(question)
+    const templateRows = template
+      ? template.content.querySelectorAll(MATRIX_ROW_SELECTOR).length
+      : 0
+    if (liveRows > 0 || templateRows > 0) return
+    Logger.warn(
+      MATRIX_BRIDGE_LOG_PREFIX,
+      'snapshot-missing',
+      'uuid=' + (question.getAttribute('data-question-uuid') || '(unknown)'),
+      'liveRows=0',
+      'templateRows=0',
+    )
+  })
+}
+
+function finalizeDynamicMatrixRowSnapshots() {
+  if (dynamicMatrixTemplateFinalized) return
+  dynamicMatrixTemplateFinalized = true
+  captureFullDynamicMatrixRows()
+  logMissingDynamicMatrixSnapshots()
+  if (dynamicMatrixTemplateObserver) {
+    dynamicMatrixTemplateObserver.disconnect()
+    dynamicMatrixTemplateObserver = null
+  }
+}
+
+/**
+ * 在 survey-ui.js 执行前捕获全部动态矩阵行。
+ *
+ * bridge 在 <head> 中同步执行时 body 尚未解析；MutationObserver 会在解析过程中持续看到
+ * 新插入的真实行，并记录行数增长后的最新完整集合。document 进入 interactive 后立即做
+ * 最后一次快照并断开，不再监听编辑过程。
+ */
+function watchDynamicMatrixRowSnapshots() {
+  if (typeof MutationObserver !== 'function') return
+  dynamicMatrixTemplateObserver = new MutationObserver(function () {
+    captureFullDynamicMatrixRows()
+    if (document.readyState !== 'loading') finalizeDynamicMatrixRowSnapshots()
+  })
+  dynamicMatrixTemplateObserver.observe(document.documentElement || document, {
+    childList: true,
+    subtree: true,
+  })
+
+  document.addEventListener(
+    'readystatechange',
+    function () {
+      if (document.readyState !== 'loading') finalizeDynamicMatrixRowSnapshots()
+    },
+    { once: true },
+  )
+
+  // 异常兜底：正常情况下 interactive 阶段已经断开
+  setTimeout(finalizeDynamicMatrixRowSnapshots, 5000)
+}
+
+/**
+ * 收到 injectEditor 后，在 editor-inject.js 扫描 DOM 之前恢复全部动态矩阵行。
+ * 同一 document 内重复收到 injectEditor 时不覆盖用户正在编辑的行。
+ */
+function restoreFullDynamicMatrixRowsForEditor() {
+  if (dynamicMatrixRowsRestoredForEditor) return
+  dynamicMatrixRowsRestoredForEditor = true
+
+  getDynamicMatrixQuestions().forEach(function (question) {
+    const uuid = question.getAttribute('data-question-uuid') || '(unknown)'
+    try {
+      const template = getMatrixRowTemplate(question)
+      if (!template) {
+        Logger.warn(
+          MATRIX_BRIDGE_LOG_PREFIX,
+          'MATRIX_FULL_TEMPLATE_MISSING',
+          'uuid=' + uuid,
+        )
+        return
+      }
+
+      const templateRows = Array.prototype.slice.call(
+        template.content.querySelectorAll(MATRIX_ROW_SELECTOR),
+      )
+      if (templateRows.length === 0) {
+        Logger.warn(
+          MATRIX_BRIDGE_LOG_PREFIX,
+          'MATRIX_FULL_TEMPLATE_MISSING',
+          'uuid=' + uuid,
+          'templateRows=0',
+        )
+        return
+      }
+
+      const container = getMatrixRowsContainer(question)
+      if (!container) {
+        Logger.warn(MATRIX_BRIDGE_LOG_PREFIX, 'restore-skipped', 'uuid=' + uuid, 'missing matrix group')
+        return
+      }
+
+      const beforeRows = getMatrixRows(question).length
+      getMatrixRows(question).forEach(function (row) {
+        row.remove()
+      })
+
+      const fragment = document.createDocumentFragment()
+      templateRows.forEach(function (row) {
+        fragment.appendChild(row.cloneNode(true))
+      })
+
+      if (template.parentNode === container) {
+        container.insertBefore(fragment, template)
+      } else {
+        container.appendChild(fragment)
+      }
+
+      Logger.log(
+        MATRIX_BRIDGE_LOG_PREFIX,
+        'restore',
+        'uuid=' + uuid,
+        'beforeRows=' + beforeRows,
+        'templateRows=' + templateRows.length,
+        'afterRows=' + getMatrixRows(question).length,
+      )
+    } catch (e) {
+      Logger.warn(MATRIX_BRIDGE_LOG_PREFIX, 'restore-failed', 'uuid=' + uuid, e && e.message)
+    }
+  })
+}
+
+function installDynamicMatrixEditorVisibilityStyle() {
+  if (document.getElementById(MATRIX_EDIT_STYLE_ID)) return
+  const style = document.createElement('style')
+  style.id = MATRIX_EDIT_STYLE_ID
+  style.setAttribute('data-survey-injected', 'true')
+  style.textContent =
+    'body.wj-edit-mode [data-question][data-dynamic-rows="true"] { display: block !important; }'
+  ;(document.head || document.documentElement).appendChild(style)
+}
+
 function init() {
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => {
-      autoBindQuestions()
-      GenericQuestionHandler.init()
-      Logger.log('survey-core auto-bind initialized')
-    })
-  } else {
+  watchDynamicMatrixRowSnapshots()
+  const run = () => {
+    captureFullDynamicMatrixRows()
+    finalizeDynamicMatrixRowSnapshots()
     autoBindQuestions()
     GenericQuestionHandler.init()
     Logger.log('survey-core auto-bind initialized')
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', run)
+  } else {
+    run()
   }
 }
 init()
@@ -2393,9 +2750,678 @@ window.saveAnswerLocal = saveAnswerLocal
 window.removeUploadFile = removeUploadFile
 window.renderUploadQuestionUI = renderUploadQuestionUI
 
-console.log('[survey-core] data bridge loaded, version=20260616-2')
+console.log('[survey-core] data bridge loaded, version=20261109-1')
 
 // ===== 组件加载器（原 survey-runtime.js）=====
+// ===== 宿主页随机质量检查题 =====
+// 题库、正确答案、次数与判定均留在服务端；本文件只负责按问卷 DOM 结构注入质检题并转发交互。
+const QualityCheckBridge = (function () {
+  const NAV_SELECTOR = [
+    '[data-nav-action="next"]',
+    '[data-nav-action="submit"]',
+    '.btn-next',
+    '.btn-submit',
+    '.btn-nav',
+    '#g9',
+    'button[type="submit"]',
+  ].join(',')
+
+  const state = {
+    active: false,
+    submissionResolve: null,
+    gate: null,
+    view: 'idle',
+    submitting: false,
+    answerPending: false,
+    pendingNavigation: null,
+    pendingForm: null,
+    questions: [],
+    shownQuestionIds: null,
+    progressUnbind: null,
+    progressTimer: null,
+    question: null,
+    insertAfterQuestionIndex: 0,
+    preloaded: false,
+    host: null,
+    anchor: null,
+    visibilityObserver: null,
+    watchdog: null,
+    selected: '',
+    numberSnapshots: [],
+    displayNumber: 0,
+    audio: null,
+    audioUrls: [],
+    audioIndex: 0,
+    audioLoading: false,
+    playButton: null,
+    playHint: null,
+    description: null,
+    renderTimer: null,
+    invisibleChecks: 0,
+  }
+
+  function send(data) {
+    try {
+      if (window.messagePort) window.messagePort.postMessage(data)
+      else window.parent.postMessage(data, '*')
+    } catch (err) {
+      Logger.error('质量检查消息发送失败', err)
+    }
+  }
+
+  function isVisibleElement(element) {
+    if (!element) return false
+    const style = window.getComputedStyle(element)
+    const rect = element.getBoundingClientRect()
+    return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0
+  }
+
+  function answeredQuestionProgress() {
+    const answers = Array.isArray(SurveyAnswerState.answers) ? SurveyAnswerState.answers : []
+    return answers.reduce(function (maxIndex, answer) {
+      const uuid = answer && answer.questionUuid
+      if (!uuid) return maxIndex
+      let item = null
+      try {
+        item = document.querySelector('[data-question-uuid="' + CSS.escape(uuid) + '"]')
+      } catch (err) {
+        item = document.querySelector('[data-question-uuid="' + uuid + '"]')
+      }
+      const index = Number(item && item.getAttribute('data-question-index'))
+      return Number.isFinite(index) ? Math.max(maxIndex, index) : maxIndex
+    }, 0)
+  }
+
+  function currentQuestionAnchor(insertAfterQuestionIndex) {
+    const questions = Array.from(document.querySelectorAll('[data-question][data-question-index]'))
+    if (Number(insertAfterQuestionIndex) > 0) {
+      return questions.find(function (question) {
+        return Number(question.getAttribute('data-question-index')) === Number(insertAfterQuestionIndex)
+      }) || questions.filter(isVisibleElement).pop() || document.querySelector('[data-survey-role="survey"]') || document.body
+    }
+    const visibleQuestions = questions.filter(isVisibleElement)
+    if (visibleQuestions.length === 0) return null
+    return visibleQuestions[visibleQuestions.length - 1]
+  }
+
+  function insertHost(host, anchor) {
+    if (anchor && anchor.parentNode) {
+      anchor.parentNode.insertBefore(host, anchor.nextSibling)
+      return true
+    }
+    const container = document.querySelector('[data-survey-role="survey"]')
+    if (!container) return false
+    const nav = container.querySelector(
+      '[data-survey-role="navigation"],.nv,.survey-navigation,[data-survey-navigation]',
+    )
+    if (nav && nav.parentNode === container) container.insertBefore(host, nav)
+    else container.appendChild(host)
+    return true
+  }
+
+  function createHost() {
+    const anchor = currentQuestionAnchor(state.insertAfterQuestionIndex)
+    if (!anchor) return false
+    const host = document.createElement('div')
+    host.className = anchor.className || 'm2 question-item answer-question-item'
+    host.classList.add('wj-inline-question')
+    const page = anchor.getAttribute('data-page')
+    if (page != null) host.setAttribute('data-page', page)
+    if (!insertHost(host, anchor)) return false
+    state.host = host
+    state.anchor = anchor
+    adoptDesignTokens(host, anchor)
+    renumberQuestions(anchor)
+    observeAnchorVisibility()
+    return true
+  }
+
+  function syncHostVisibility() {
+    if (!state.preloaded || !state.host || !state.anchor) return
+    if (isVisibleElement(state.anchor)) state.host.style.removeProperty('display')
+    else state.host.style.display = 'none'
+  }
+
+  function observeAnchorVisibility() {
+    if (!state.preloaded || !state.anchor || typeof MutationObserver === 'undefined') return
+    syncHostVisibility()
+    state.visibilityObserver = new MutationObserver(syncHostVisibility)
+    let node = state.anchor
+    while (node) {
+      state.visibilityObserver.observe(node, {
+        attributes: true,
+        attributeFilter: ['class', 'style', 'hidden', 'aria-hidden'],
+      })
+      if (node === document.body) break
+      node = node.parentElement
+    }
+  }
+
+  function adoptDesignTokens(host, anchor) {
+    const option = anchor.querySelector('.option-pill,[data-option]') || document.querySelector('.option-pill,[data-option]')
+    const navigation = document.querySelector(NAV_SELECTOR)
+    const optionStyle = option && window.getComputedStyle(option)
+    const navigationStyle = navigation && window.getComputedStyle(navigation)
+    const questionStyle = window.getComputedStyle(anchor)
+    if (optionStyle) {
+      host.style.setProperty('--wj-control-bg', optionStyle.backgroundColor)
+      host.style.setProperty('--wj-control-border', optionStyle.borderColor)
+      host.style.setProperty('--wj-control-radius', optionStyle.borderRadius)
+      host.style.setProperty('--wj-control-color', optionStyle.color)
+    }
+    if (navigationStyle) {
+      host.style.setProperty('--wj-action-bg', navigationStyle.backgroundColor)
+      host.style.setProperty('--wj-action-color', navigationStyle.color)
+      host.style.setProperty('--wj-action-radius', navigationStyle.borderRadius)
+    }
+    host.style.setProperty('--wj-question-color', questionStyle.color)
+  }
+
+  function styleText() {
+    return `
+      .wj-inline-question,.wj-inline-question *{box-sizing:border-box}
+      .wj-inline-question .wj-quality-body{display:flex;flex-direction:column;gap:12px}
+      .wj-inline-question .wj-audio-player{display:flex;align-items:center;gap:15px;padding:14px 16px;border:0;border-radius:12px;background:rgba(42,40,61,.055);color:var(--wj-control-color,var(--wj-question-color,inherit))}
+      .wj-inline-question .wj-play{flex:none;width:30px;height:30px;padding:0;border:0;border-radius:50%;cursor:pointer;background:var(--wj-action-bg,var(--survey-btn-bg,var(--brand-btnDefaultBg,#18181b)));color:var(--wj-action-color,#fff);display:grid;place-items:center;box-shadow:0 3px 9px rgba(20,20,22,.18)}
+      .wj-inline-question .wj-play svg{width:13px;height:13px;display:none}.wj-inline-question .wj-play .wj-icon-play{display:block;margin-left:1px}
+      .wj-inline-question .wj-audio-player.wj-playing .wj-icon-play{display:none}.wj-inline-question .wj-audio-player.wj-playing .wj-icon-pause{display:block}
+      .wj-inline-question .wj-audio-main{flex:1;min-width:0}.wj-inline-question .wj-segments{display:flex;gap:12px}
+      .wj-inline-question .wj-segment{flex:1;display:flex;flex-direction:column;gap:7px}.wj-inline-question .wj-segment-label{text-align:center;font-size:11.5px;font-weight:600;color:var(--brand-hover,#a9a9ae)}
+      .wj-inline-question .wj-segment.wj-active .wj-segment-label,.wj-inline-question .wj-segment.wj-done .wj-segment-label{color:var(--brand-selectedColor,var(--wj-question-color,#18181b))}
+      .wj-inline-question .wj-track{height:4px;border-radius:999px;background:var(--wj-control-border,var(--brand-border,#ececee));overflow:hidden}.wj-inline-question .wj-fill{height:100%;width:0;background:var(--brand-selectedColor,var(--wj-action-bg,#1c1c1f));border-radius:999px;transition:width .12s linear}
+      .wj-inline-question .wj-time{flex:none;font-size:12.5px;color:var(--brand-hover,#8a8a8f);font-variant-numeric:tabular-nums;white-space:nowrap}
+      .wj-inline-question .wj-play-hint{margin:12px 2px 14px;font-size:13px;color:var(--brand-hover,#8a8a8f);min-height:18px}.wj-inline-question .wj-play-hint b{color:var(--brand-selectedColor,var(--wj-question-color,#18181b))}
+      .wj-inline-question .wj-quality-options input[type=radio]{position:absolute;opacity:0;pointer-events:none}
+      .wj-inline-question .wj-quality-options{display:grid;width:100%;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.wj-inline-question .wj-quality-options .opt{width:100%;min-width:0}
+      .wj-inline-question .wj-quality-options .opt:hover{border-color:var(--brand-hover,#838390);box-shadow:0 4px 8px rgba(0,0,0,.10);transform:scale(1.01)}
+      .wj-inline-question .wj-emoji-text{flex:1;font-size:20px;letter-spacing:5px;text-align:center;line-height:1rem}
+      @media(max-width:1100px){.wj-inline-question .wj-quality-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
+      @media(max-width:640px){.wj-inline-question .wj-audio-player{gap:10px;padding:13px 12px}.wj-inline-question .wj-segments{gap:6px}.wj-inline-question .wj-time{font-size:11px}.wj-inline-question .wj-quality-options{grid-template-columns:minmax(0,1fr);gap:8px}.wj-inline-question .wj-emoji-option .fx1{font-size:20px;letter-spacing:4px;line-height:1rem}}
+    `
+  }
+
+  function text(tag, className, value) {
+    const node = document.createElement(tag)
+    node.className = className
+    node.textContent = value || ''
+    return node
+  }
+
+  function renumberQuestions(anchor) {
+    const anchorIndex = Number(anchor.getAttribute('data-question-index')) || answeredQuestionProgress()
+    state.displayNumber = anchorIndex + 1
+    state.numberSnapshots = []
+    document.querySelectorAll('[data-question][data-question-index]').forEach(function (question) {
+      const index = Number(question.getAttribute('data-question-index'))
+      const number = question.querySelector('[data-q-number]')
+      if (!number || !Number.isFinite(index) || index <= anchorIndex) return
+      state.numberSnapshots.push({ element: number, text: number.textContent })
+      const width = Math.max(2, String(number.textContent || '').trim().length)
+      number.textContent = String(index + 1).padStart(width, '0')
+    })
+  }
+
+  function restoreQuestionNumbers() {
+    state.numberSnapshots.forEach(function (item) {
+      if (item.element && item.element.isConnected) item.element.textContent = item.text
+    })
+    state.numberSnapshots = []
+  }
+
+  function baseQuestion(prompt) {
+    const style = document.createElement('style')
+    style.textContent = styleText()
+    const heading = text('div', 'qh', '')
+    const required = text('span', 'req', '*')
+    const number = text('span', 'qn', String(state.displayNumber || '').padStart(2, '0'))
+    number.setAttribute('data-q-number', '')
+    const titleText = text('span', 'qi', prompt)
+    titleText.setAttribute('data-title', '')
+    const description = text('div', 'qd wj-play-hint', '')
+    description.style.display = 'none'
+    heading.append(required, number, titleText, description)
+    const body = text('div', 'wj-quality-body', '')
+    state.host.replaceChildren(style, heading, body)
+    state.description = description
+    return body
+  }
+
+  function svgIcon(className, pathValue) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('class', className)
+    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('fill', 'currentColor')
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    path.setAttribute('d', pathValue)
+    svg.appendChild(path)
+    return svg
+  }
+
+  function formatTime(seconds) {
+    const value = Math.max(0, seconds || 0)
+    return Math.floor(value / 60) + ':' + String(Math.floor(value % 60)).padStart(2, '0')
+  }
+
+  function renderAudio(body, question) {
+    const urls = Array.isArray(question.audioUrls) ? question.audioUrls.filter(Boolean) : []
+    if (urls.length === 0) {
+      send({ type: 'QUALITY_CHECK_RENDER_FAILED', questionId: question.questionId })
+      return
+    }
+    state.audioUrls = urls
+    state.audioIndex = 0
+    const player = text('div', 'wj-audio-player', '')
+    const playButton = text('button', 'wj-play', '')
+    playButton.type = 'button'
+    playButton.setAttribute('aria-label', '播放录音')
+    playButton.append(
+      svgIcon('wj-icon-play', 'M8 5v14l11-7z'),
+      svgIcon('wj-icon-pause', 'M7 5h4v14H7zM13 5h4v14h-4z'),
+    )
+    const main = text('div', 'wj-audio-main', '')
+    const segmentBar = text('div', 'wj-segments', '')
+    urls.forEach(function (_, index) {
+      const cell = text('div', 'wj-segment', '')
+      const track = text('div', 'wj-track', '')
+      track.appendChild(text('div', 'wj-fill', ''))
+      cell.append(text('div', 'wj-segment-label', '第' + (index + 1) + '段'), track)
+      segmentBar.appendChild(cell)
+    })
+    main.appendChild(segmentBar)
+    const time = text('span', 'wj-time', '0:00')
+    const audio = document.createElement('audio')
+    audio.preload = 'none'
+    player.append(playButton, main, time, audio)
+    const hint = state.description || text('div', 'qd wj-play-hint', '')
+    hint.style.display = ''
+    hint.append(document.createTextNode('点击播放，按顺序听 '), text('b', '', String(urls.length)), document.createTextNode(' 段叫声'))
+    const cells = function () { return segmentBar.querySelectorAll('.wj-segment') }
+    const paint = function (index, fraction) {
+      cells().forEach(function (cell, cellIndex) {
+        cell.classList.toggle('wj-active', cellIndex === index)
+        cell.classList.toggle('wj-done', cellIndex < index)
+        const fill = cell.querySelector('.wj-fill')
+        if (cellIndex < index) {
+          fill.style.width = '100%'
+        } else if (cellIndex === index && Number.isFinite(fraction)) {
+          fill.style.width = (fraction * 100).toFixed(1) + '%'
+        } else {
+          fill.style.width = '0%'
+        }
+      })
+    }
+    const showAudioError = function () {
+      state.audioLoading = false
+      playButton.disabled = false
+      hint.textContent = '音频加载失败，请点击重试'
+      showRequiredToast('音频加载失败，请重试')
+    }
+    const playSegment = function (index) {
+      if (index >= urls.length) {
+        player.classList.remove('wj-playing')
+        cells().forEach(function (cell) {
+          cell.classList.remove('wj-active')
+          cell.classList.add('wj-done')
+          cell.querySelector('.wj-fill').style.width = '100%'
+        })
+        hint.textContent = '播放完毕，可点按钮重听'
+        return
+      }
+      state.audioIndex = index
+      state.audioLoading = true
+      playButton.disabled = true
+      hint.textContent = '正在加载第 ' + (index + 1) + ' 段…'
+      audio.setAttribute('src', urls[index])
+      audio.load()
+      paint(index, 0)
+      audio.play().catch(function () {
+        // 加载失败由 error 事件统一提示；这里忽略 AbortError / NotAllowedError 等非加载错误
+      })
+    }
+    playButton.addEventListener('click', function () {
+      if (!audio.getAttribute('src')) {
+        playSegment(0)
+        return
+      }
+      if (audio.error) {
+        playSegment(state.audioIndex)
+        return
+      }
+      if (audio.paused) {
+        if (audio.ended || audio.currentTime >= (audio.duration || 1) - 0.05) {
+          audio.currentTime = 0
+          playSegment(0)
+        } else {
+          audio.play().catch(function () {})
+        }
+      } else {
+        audio.pause()
+      }
+    })
+    audio.addEventListener('play', function () { player.classList.add('wj-playing') })
+    audio.addEventListener('pause', function () { player.classList.remove('wj-playing') })
+    audio.addEventListener('loadedmetadata', function () {
+      state.audioLoading = false
+      playButton.disabled = false
+      hint.textContent = '正在播放第 ' + (state.audioIndex + 1) + ' / ' + urls.length + ' 段'
+    })
+    audio.addEventListener('timeupdate', function () {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        time.textContent = formatTime(audio.currentTime) + ' / ' + formatTime(audio.duration)
+        const fraction = Math.max(0, Math.min(1, audio.currentTime / audio.duration))
+        paint(state.audioIndex, fraction)
+      }
+    })
+    audio.addEventListener('ended', function () {
+      paint(state.audioIndex, 1)
+      playSegment(state.audioIndex + 1)
+    })
+    audio.addEventListener('canplay', function () {
+      state.audioLoading = false
+      playButton.disabled = false
+    })
+    audio.addEventListener('error', function () {
+      showAudioError()
+    })
+    state.audio = audio
+    state.playButton = playButton
+    state.playHint = hint
+    body.append(player)
+  }
+
+  function renderOptions(body, question) {
+    const options = text('div', 'qb option-list wj-quality-options', '')
+    options.setAttribute('role', 'radiogroup')
+    ;(Array.isArray(question.options) ? question.options : []).forEach(function (option) {
+      const item = text('label', 'opt radio-option option-item or', '')
+      if (question.type === 'AUDIO_RECOGNITION') item.classList.add('wj-emoji-option')
+      item.setAttribute('role', 'radio')
+      item.setAttribute('tabindex', '0')
+      item.setAttribute('aria-checked', 'false')
+      const input = document.createElement('input')
+      input.type = 'radio'
+      input.name = 'wj-quality-' + question.questionId
+      input.tabIndex = -1
+      const marker = text('span', 'radio-dot rd', '')
+      const optionText = text('span', question.type === 'AUDIO_RECOGNITION' ? 'wj-emoji-text fx1' : 'fx1', option.text)
+      item.append(input, marker, optionText)
+      const select = function () {
+        if (state.answerPending) return
+        state.selected = option.optionId
+        options.querySelectorAll('[role="radio"]').forEach(function (candidate) {
+          candidate.classList.remove('wj-selected', 'is-active')
+          candidate.setAttribute('aria-checked', 'false')
+          const candidateInput = candidate.querySelector('input[type="radio"]')
+          if (candidateInput) candidateInput.checked = false
+        })
+        input.checked = true
+        item.classList.add('wj-selected', 'is-active')
+        item.setAttribute('aria-checked', 'true')
+        state.host.classList.remove('question-error')
+      }
+      item.addEventListener('click', select)
+      item.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          select()
+        }
+      })
+      options.appendChild(item)
+    })
+    body.append(options)
+  }
+
+  function renderQuestion(notifyHost) {
+    const question = state.question
+    if (!question || !state.host) return
+    state.selected = ''
+    state.view = 'question'
+    state.submitting = false
+    const body = baseQuestion(question.prompt)
+    if (question.type === 'AUDIO_RECOGNITION') renderAudio(body, question)
+    renderOptions(body, question)
+    if (notifyHost !== false) {
+      send({ type: 'QUALITY_CHECK_RENDERED', questionId: question.questionId })
+    }
+    requestAnimationFrame(function () {
+      if (state.host && !state.preloaded) {
+        state.host.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    })
+  }
+
+  function renderWrong() {
+    if (state.audio) state.audio.pause()
+    // 答错后重建当前题，彻底清掉选中样式、单选框状态、焦点和音频进度。
+    renderQuestion(false)
+  }
+
+  function submitSelected() {
+    if (state.view !== 'question' || state.submitting) return
+    if (!state.selected) {
+      if (state.host) {
+        state.host.classList.remove('question-error')
+        void state.host.offsetWidth
+        state.host.classList.add('question-error')
+        state.host.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+      showRequiredToast('请完成第' + String(state.displayNumber || '') + '题')
+      return
+    }
+    state.submitting = true
+    state.answerPending = true
+    send({
+      type: 'QUALITY_CHECK_ANSWER',
+      questionId: state.question ? state.question.questionId : null,
+      optionId: state.selected,
+    })
+  }
+
+  function showRequiredToast(message) {
+    const toast = text('div', 'wj-quality-required-toast', message)
+    toast.style.cssText = 'position:fixed;top:50px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,0.75);color:#fff;padding:10px 20px;border-radius:8px;font-size:14px;z-index:99999;transition:opacity .3s;'
+    document.body.appendChild(toast)
+    window.setTimeout(function () {
+      toast.style.opacity = '0'
+      window.setTimeout(function () { toast.remove() }, 300)
+    }, 2500)
+  }
+
+  function ensureVisible() {
+    if (!state.active) return
+    if (!state.host || !state.host.isConnected) {
+      send({ type: 'QUALITY_CHECK_RENDER_FAILED', questionId: state.question && state.question.questionId })
+      return
+    }
+    syncHostVisibility()
+    const rect = state.host.getBoundingClientRect()
+    if (!rect.width || !rect.height) {
+      if (state.preloaded) return
+      state.invisibleChecks += 1
+      if (state.invisibleChecks >= 4) {
+        send({ type: 'QUALITY_CHECK_RENDER_FAILED', questionId: state.question && state.question.questionId })
+      }
+    } else {
+      state.invisibleChecks = 0
+    }
+  }
+
+  function show(question) {
+    if (!question || state.active) return
+    clear()
+    state.active = true
+    state.question = question
+    state.insertAfterQuestionIndex = Number(question.triggerAfterAnsweredCount) || 0
+    state.preloaded = state.insertAfterQuestionIndex > 0
+    const tryRender = function (attempt) {
+      if (!state.active || state.question !== question) return
+      if (createHost()) {
+        renderQuestion()
+        state.watchdog = window.setInterval(ensureVisible, 500)
+        return
+      }
+      if (attempt < 12) {
+        state.renderTimer = window.setTimeout(function () { tryRender(attempt + 1) }, 120)
+        return
+      }
+      send({ type: 'QUALITY_CHECK_RENDER_FAILED', questionId: question.questionId })
+    }
+    tryRender(0)
+  }
+
+  function result(data) {
+    if (!state.active || !data || String(data.questionId) !== String(state.question && state.question.questionId)) return
+    if (data.retryable) {
+      state.submitting = false
+      showRequiredToast('校验未取得结果，当前答案已保留，请再次点击继续')
+      return
+    }
+    if (data.passed) {
+      const submissionResolve = state.submissionResolve
+      const pendingNavigation = state.pendingNavigation
+      const pendingForm = state.pendingForm
+      const doneId = state.question ? state.question.questionId : null
+      clear(true)
+      if (state.shownQuestionIds && doneId != null) state.shownQuestionIds.add(String(doneId))
+      window.requestAnimationFrame(function () {
+        // 先预埋下一题；当前页仍有质检题时，继续留在本页完成校验。
+        showNext()
+        if (submissionResolve) {
+          beforeSubmit().then(submissionResolve)
+          return
+        }
+        if (state.active && (!state.anchor || isVisibleElement(state.anchor))) {
+          if (state.host) state.host.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          return
+        }
+        if (pendingNavigation && pendingNavigation.isConnected && !pendingNavigation.disabled) {
+          pendingNavigation.click()
+        } else if (pendingForm && pendingForm.isConnected && typeof pendingForm.requestSubmit === 'function') {
+          pendingForm.requestSubmit()
+        }
+      })
+      return
+    }
+    renderWrong()
+  }
+
+  function clear(continuingSubmission) {
+    if (state.submissionResolve && !continuingSubmission) state.submissionResolve(false)
+    state.submissionResolve = null
+    if (state.gate) state.gate.remove()
+    state.gate = null
+    state.active = false
+    state.view = 'idle'
+    state.submitting = false
+    state.answerPending = false
+    state.pendingNavigation = null
+    state.pendingForm = null
+    state.question = null
+    state.insertAfterQuestionIndex = 0
+    state.preloaded = false
+    if (state.watchdog) window.clearInterval(state.watchdog)
+    state.watchdog = null
+    if (state.renderTimer) window.clearTimeout(state.renderTimer)
+    state.renderTimer = null
+    if (state.visibilityObserver) state.visibilityObserver.disconnect()
+    state.visibilityObserver = null
+    state.invisibleChecks = 0
+    if (state.audio) state.audio.pause()
+    state.audio = null
+    state.audioUrls = []
+    state.audioIndex = 0
+    state.audioLoading = false
+    state.playButton = null
+    state.playHint = null
+    state.description = null
+    restoreQuestionNumbers()
+    if (state.host && state.host.parentNode) state.host.parentNode.removeChild(state.host)
+    state.host = null
+    state.anchor = null
+    state.selected = ''
+  }
+
+  function showNext() {
+    if (!Array.isArray(state.questions) || state.questions.length === 0) return
+    const next = state.questions.find(function (question) {
+      if (!question) return false
+      if (state.shownQuestionIds && state.shownQuestionIds.has(String(question.questionId))) return false
+      return true
+    })
+    if (next) show(next)
+  }
+
+  function init(questions) {
+    const list = Array.isArray(questions) ? questions.filter(function (q) { return q && q.questionId }) : []
+    state.questions = list.slice().sort(function (a, b) {
+      return Number(a.triggerAfterAnsweredCount || 0) - Number(b.triggerAfterAnsweredCount || 0)
+    })
+    state.shownQuestionIds = new Set()
+    if (state.questions.length === 0) {
+      clear()
+      return
+    }
+    // 原逻辑：初始化时预埋第一道质检题，跟随分页显隐；答对后再预埋下一道
+    show(state.questions[0])
+  }
+
+  // 最终提交统一补齐平台必答检查，跳题、隐藏与提前结束均不能跳过。
+  function beforeSubmit() {
+    if (!state.active) return Promise.resolve(true)
+    if (state.submissionResolve) return Promise.resolve(false)
+    return new Promise(function (resolve) {
+      if (!state.host) {
+        resolve(false)
+        return
+      }
+      state.submissionResolve = resolve
+      state.preloaded = false
+      if (state.visibilityObserver) state.visibilityObserver.disconnect()
+      const gate = text('div', 'wj-quality-gate', '')
+      gate.style.cssText = 'position:fixed;inset:0;z-index:2147483647;overflow:auto;background:#fff;padding:24px;display:block;'
+      gate.appendChild(text('h2', '', '平台必答检查'))
+      state.host.removeAttribute('data-page')
+      state.host.style.setProperty('display', 'block', 'important')
+      gate.appendChild(state.host)
+      const button = text('button', '', '继续')
+      button.type = 'button'
+      button.style.cssText = 'display:block;margin:24px auto;padding:10px 28px;cursor:pointer;'
+      button.addEventListener('click', submitSelected)
+      gate.appendChild(button)
+      document.body.appendChild(gate)
+      state.gate = gate
+    })
+  }
+
+  document.addEventListener('click', function (event) {
+    if (!state.active || !isVisibleElement(state.host)) return
+    const target = event.target
+    if (target && target.closest && target.closest(NAV_SELECTOR)) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      state.pendingNavigation = target.closest(NAV_SELECTOR)
+      state.pendingForm = state.pendingNavigation.form || null
+      submitSelected()
+    }
+  }, true)
+  document.addEventListener('submit', function (event) {
+    if (state.active && isVisibleElement(state.host)) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      state.pendingNavigation = event.submitter || null
+      state.pendingForm = event.target
+      submitSelected()
+    }
+  }, true)
+
+  return {
+    init: init,
+    beforeSubmit: beforeSubmit,
+    result: result,
+    clear: clear,
+  }
+})()
+
 ;(function () {
   'use strict'
 
@@ -2769,3 +3795,518 @@ console.log('[survey-core] data bridge loaded, version=20260616-2')
   }
   window.addEventListener('load', scheduleRuntimeStatePost)
 })()
+
+// ===== 分享配额 PublicView（由 scripts/sync-share-quota-bridge.mjs 同步） =====
+/* 分享配额 PublicView 求值。普通问卷 bridge 内嵌同一文件；不计算发布者执行计划。 */
+;(function (root) {
+  'use strict'
+  function uuid(value) {
+    return String(value || '').replace(/^\d+_\d+_/, '')
+  }
+  function choices(dimension, answer) {
+    const options = dimension.options || []
+    if (dimension.source !== 'QUESTION') {
+      return { known: true, positions: dimension.matchedOptions || [] }
+    }
+    if (!answer || !answer.resolved) {
+      return {
+        known: false,
+        positions: options.map((_, i) => {
+          return i
+        }),
+      }
+    }
+    const values = answer.values || []
+    const indexes = []
+    values.forEach(value => {
+      let i = options.findIndex(o => {
+        return o.kind === 'VALUE' && String(o.value) === String(value)
+      })
+      if (i < 0) {
+        i = options.findIndex(o => {
+          return o.kind === 'OTHER'
+        })
+      }
+      if (i >= 0 && !indexes.includes(i)) {
+        indexes.push(i)
+      }
+    })
+    if (!values.length) {
+      let missing = options.findIndex(o => {
+        return o.kind === 'MISSING'
+      })
+      if (missing < 0) {
+        missing = options.findIndex(o => {
+          return o.kind === 'OTHER'
+        })
+      }
+      if (missing >= 0) {
+        indexes.push(missing)
+      }
+    }
+    return { known: true, positions: indexes }
+  }
+  function product(sets) {
+    return sets.reduce(
+      (rows, values) => {
+        return rows.flatMap(row => {
+          return values.map(v => {
+            return row.concat(v)
+          })
+        })
+      },
+      [[]],
+    )
+  }
+  function summary(cells) {
+    if (
+      !cells.length ||
+      cells.some(c => {
+        return !c
+      })
+    ) {
+      return { known: false, full: false }
+    }
+    const result = {
+      known: true,
+      full: cells.some(c => {
+        return c.full === true
+      }),
+    }
+    if (
+      cells.every(c => {
+        return typeof c.remaining === 'number'
+      })
+    ) {
+      result.remaining = Math.max(
+        0,
+        Math.min.apply(
+          null,
+          cells.map(c => {
+            return c.remaining
+          }),
+        ),
+      )
+    }
+    if (
+      cells.every(c => {
+        return typeof c.limit === 'number'
+      })
+    ) {
+      result.limit = Math.min.apply(
+        null,
+        cells.map(c => {
+          return c.limit
+        }),
+      )
+    }
+    return result
+  }
+  /**
+   * answers: uuid -> {values:稳定答案值[], resolved:boolean}。
+   * 未答题是可延展路径；明确跳过/不适用才命中MISSING；属地仅用Java matchedOptions。
+   * 多选所有命中桶都必占；未答维度枚举可行延展，各路径先取必占桶最小余量，再合计互斥路径。
+   */
+  function evaluate(view, answers, candidate) {
+    if (!view || !Array.isArray(view.dimensions) || !Array.isArray(view.cells)) {
+      return { known: false, full: false }
+    }
+    const dimensions = view.dimensions
+    const resolved = dimensions.map(d => {
+      const key = uuid(d.questionUuid)
+      let answer = answers && answers[key]
+      if (candidate && key === uuid(candidate.questionUuid) && d.source === 'QUESTION') {
+        const values = candidate.multiple && answer ? (answer.values || []).slice() : []
+        if (!values.includes(String(candidate.value))) {
+          values.push(String(candidate.value))
+        }
+        answer = { values, resolved: true }
+      }
+      return choices(d, answer)
+    })
+    const byKey = new Map(
+      view.cells.map(cell => {
+        return [cell.positions.join(','), cell]
+      }),
+    )
+    if (view.mode === 'INDEPENDENT') {
+      let required = []
+      for (let i = 0; i < resolved.length; i++) {
+        const selected = resolved[i]
+        if (!selected.positions.length) {
+          continue
+        }
+        const dimCells = selected.positions.map(p => {
+          const positions = dimensions.map((_, j) => {
+            return j === i ? p : -1
+          })
+          return byKey.get(positions.join(','))
+        })
+        if (selected.known) {
+          required = required.concat(dimCells)
+        } else {
+          if (
+            dimCells.some(c => {
+              return !c
+            })
+          ) {
+            return { known: false, full: false }
+          }
+          const possible = {
+            full: dimCells.every(c => {
+              return c.full === true
+            }),
+          }
+          if (
+            dimCells.every(c => {
+              return typeof c.remaining === 'number'
+            })
+          ) {
+            possible.remaining = dimCells.reduce((n, c) => {
+              return n + Math.max(0, c.remaining)
+            }, 0)
+          }
+          if (
+            dimCells.every(c => {
+              return typeof c.limit === 'number'
+            })
+          ) {
+            possible.limit = dimCells.reduce((n, c) => {
+              return n + c.limit
+            }, 0)
+          }
+          required.push(possible)
+        }
+      }
+      return summary(required)
+    }
+    // 任一已确认维度没有匹配桶时，不占任何交叉桶。
+    if (
+      resolved.some(d => {
+        return !d.positions.length
+      })
+    ) {
+      return { known: false, full: false }
+    }
+    const extensions = product(
+      resolved.map(d => {
+        return d.known ? [null] : d.positions
+      }),
+    )
+    const paths = extensions.map(extension => {
+      const requiredPositions = product(
+        resolved.map((d, i) => {
+          return d.known ? d.positions : [extension[i]]
+        }),
+      )
+      return summary(
+        requiredPositions.map(p => {
+          return byKey.get(p.join(','))
+        }),
+      )
+    })
+    if (
+      !paths.length ||
+      paths.some(p => {
+        return !p.known
+      })
+    ) {
+      return { known: false, full: false }
+    }
+    const result = {
+      known: true,
+      full: paths.every(p => {
+        return p.full
+      }),
+    }
+    if (
+      paths.every(p => {
+        return typeof p.remaining === 'number'
+      })
+    ) {
+      result.remaining = paths.reduce((n, p) => {
+        return n + (p.full ? 0 : p.remaining)
+      }, 0)
+    }
+    if (
+      paths.every(p => {
+        return typeof p.limit === 'number'
+      })
+    ) {
+      result.limit = paths.reduce((n, p) => {
+        return n + p.limit
+      }, 0)
+    }
+    return result
+  }
+  function badge(state) {
+    if (!state || !state.known) {
+      return ''
+    }
+    if (state.full) {
+      return '已满'
+    }
+    if (typeof state.remaining !== 'number') {
+      return ''
+    }
+    return typeof state.limit === 'number' ? `${state.remaining}/共 ${state.limit}` : `剩余 ${state.remaining}`
+  }
+  root.WJShareQuota = { evaluate, badge, uuid }
+})(typeof globalThis !== 'undefined' ? globalThis : window)
+
+/* PublicView 的题内展示。只拥有 data-quota-* 禁选态，不改答案或题目逻辑。 */
+;(function (root) {
+  'use strict'
+  root.WJShareQuota.createDomController = function (options) {
+    let view = null
+    let timer = null
+    let pending = false
+    const core = root.WJShareQuota
+    const optionSelector = '[data-option],[data-scale-value],[data-dropdown-option],select option'
+    function questionKey(q) {
+      return core.uuid(q.getAttribute('data-question-uuid'))
+    }
+    function selected(el) {
+      if (el.tagName === 'OPTION') {
+        return el.selected
+      }
+      return (
+        !!el.querySelector('input:checked') ||
+        ['is-active', 'sel', 'active', 'selected'].some(c => {
+          return el.classList.contains(c)
+        }) ||
+        el.getAttribute('data-selected') === 'true' ||
+        el.getAttribute('aria-selected') === 'true'
+      )
+    }
+    function value(el) {
+      if (el.tagName === 'OPTION') {
+        return el.value
+      }
+      const other = el.querySelector('[data-other-input]')
+      if (other && other.value && other.value.trim()) {
+        return other.value.trim()
+      }
+      const scale = el.getAttribute('data-scale-value')
+      if (scale != null && scale !== '' && Number.isFinite(Number(scale))) {
+        return String(Number(scale))
+      }
+      const stable =
+        el.getAttribute('data-scale-value') ??
+        el.getAttribute('data-option-value') ??
+        el.getAttribute('data-dropdown-option')
+      if (options.readOptionValue && el.hasAttribute('data-option')) {
+        const question = el.closest('[data-question-uuid]')
+        const dimension =
+          question &&
+          view &&
+          view.dimensions.find(d => {
+            return d.source === 'QUESTION' && core.uuid(d.questionUuid) === questionKey(question)
+          })
+        // 以公开配额的业务值为准；仅模板内部ID不能匹配时，读取选项文案。
+        const usesStableValue =
+          dimension &&
+          dimension.options.some(option => {
+            return option.kind === 'VALUE' && String(option.value) === stable
+          })
+        if (!usesStableValue) {
+          return options.readOptionValue(el)
+        }
+      }
+      if (stable != null && stable !== '') {
+        return stable
+      }
+      if (options.readOptionValue) {
+        return options.readOptionValue(el)
+      }
+      const input = el.querySelector('input')
+      return input && input.value ? input.value : el.textContent.trim()
+    }
+    function questions() {
+      return Array.from(document.querySelectorAll('[data-question-uuid]'))
+    }
+    function controls(el) {
+      return el.tagName === 'OPTION' ? [el] : Array.from(el.querySelectorAll('input'))
+    }
+    function clear() {
+      document
+        .querySelectorAll(
+          '[data-quota-badge],[data-quota-full],[data-quota-disabled],[data-quota-original-label],[data-quota-selected]',
+        )
+        .forEach(el => {
+          el.removeAttribute('data-quota-badge')
+          el.removeAttribute('data-quota-selected')
+          el.removeAttribute('data-quota-full')
+          if (el.hasAttribute('data-quota-disabled')) {
+            el.disabled = false
+            el.removeAttribute('data-quota-disabled')
+          }
+          if (el.hasAttribute('data-quota-original-label')) {
+            const original = el.getAttribute('data-quota-original-label')
+            if (original === '__absent__') {
+              el.removeAttribute('label')
+            } else {
+              el.setAttribute('label', original)
+            }
+            el.removeAttribute('data-quota-original-label')
+          }
+        })
+    }
+    function answers() {
+      const result = options.readAnswers ? options.readAnswers() : {}
+      questions().forEach(q => {
+        const key = questionKey(q)
+        if (q.getAttribute('data-logic-visible') === 'false') {
+          result[key] = { values: [], resolved: true }
+          return
+        }
+        const opts = Array.from(q.querySelectorAll(optionSelector))
+        const values = opts
+          .filter(selected)
+          .map(value)
+          .filter(value => value !== '')
+        // 未形成答案的题保留待定；历史AI答案可由readAnswers补齐。
+        if (values.length) {
+          result[key] = { values: Array.from(new Set(values)), resolved: true }
+        } else if (!result[key]) {
+          result[key] = { values: [], resolved: false }
+        }
+      })
+      return result
+    }
+    function render() {
+      pending = false
+      clear()
+      if (!view) {
+        return
+      }
+      if (!document.getElementById('wj-quota-style')) {
+        const style = document.createElement('style')
+        style.id = 'wj-quota-style'
+        style.textContent = [
+          '[data-quota-badge]::after{content:attr(data-quota-badge);display:inline-block;margin-left:6px;padding:1px 8px;font-size:11px;font-weight:400;line-height:16px;color:rgba(0,0,0,.55);background:rgba(0,0,0,.06);border-radius:999px;vertical-align:middle;white-space:nowrap}',
+          // 评分选项文字与余量上下展示；兼容普通问卷的新旧评分模板。
+          '.sc[data-quota-badge],.scale-value[data-quota-badge],[data-scale-value][data-quota-badge]{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-width:0;white-space:normal;overflow-wrap:anywhere}',
+          '.sc[data-quota-badge]::after,.scale-value[data-quota-badge]::after,[data-scale-value][data-quota-badge]::after{flex:0 0 auto;max-width:100%;box-sizing:border-box;margin-left:0;padding:1px 4px;white-space:normal;overflow-wrap:anywhere}',
+          '[data-quota-selected="1"]::after{color:inherit;background:rgba(255,255,255,.18)}',
+          '[data-quota-full="1"]{opacity:.45;cursor:not-allowed!important}',
+        ].join('')
+        document.head.appendChild(style)
+      }
+      const current = answers()
+      const dims = view.dimensions.filter(d => {
+        return d.source === 'QUESTION'
+      })
+      questions().forEach(q => {
+        const key = questionKey(q)
+        if (
+          !dims.some(d => {
+            return core.uuid(d.questionUuid) === key
+          }) ||
+          q.classList.contains('resume-readonly')
+        ) {
+          return
+        }
+        const multiple = !!q.querySelector('input[type="checkbox"]')
+        Array.from(new Set(q.querySelectorAll(optionSelector))).forEach(el => {
+          if (el.tagName === 'OPTION' && el.value === '') {
+            return
+          }
+          const state = core.evaluate(view, current, { questionUuid: key, value: value(el), multiple })
+          const badge = core.badge(state)
+          if (badge && el.tagName === 'OPTION') {
+            el.setAttribute(
+              'data-quota-original-label',
+              el.hasAttribute('label') ? el.getAttribute('label') : '__absent__',
+            )
+            el.setAttribute('label', `${el.label || el.textContent} · ${badge}`)
+          } else if (badge) {
+            el.setAttribute('data-quota-badge', badge)
+            if (el.hasAttribute('data-scale-value') && selected(el)) {
+              el.setAttribute('data-quota-selected', '1')
+            }
+          }
+          if (state.known && state.full && !selected(el)) {
+            el.setAttribute('data-quota-full', '1')
+            controls(el).forEach(input => {
+              if (!input.disabled) {
+                input.disabled = true
+                input.setAttribute('data-quota-disabled', '1')
+              }
+            })
+          }
+        })
+      })
+    }
+    function schedule() {
+      if (!pending) {
+        pending = true
+        setTimeout(render, 0)
+      }
+    }
+    function refresh() {
+      if (timer && options.requestRefresh) {
+        options.requestRefresh()
+      }
+    }
+    document.addEventListener('change', schedule)
+    document.addEventListener(
+      'click',
+      event => {
+        const target = event.target && event.target.closest && event.target.closest('[data-quota-full="1"]')
+        if (target) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          return
+        }
+        schedule()
+      },
+      true,
+    )
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        refresh()
+      }
+    })
+    if (typeof MutationObserver !== 'undefined') {
+      const observer = new MutationObserver(schedule)
+      function observe() {
+        if (document.body) {
+          observer.observe(document.body, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ['class', 'data-selected', 'aria-selected', 'data-logic-visible'],
+          })
+        }
+      }
+      if (document.body) {
+        observe()
+      } else {
+        document.addEventListener('DOMContentLoaded', observe, { once: true })
+      }
+    }
+    return {
+      apply(next, failed) {
+        view = next && Array.isArray(next.cells) && Array.isArray(next.dimensions) ? next : null
+        if (view && !timer) {
+          timer = setInterval(refresh, 60000)
+        }
+        if (!view && !failed && timer) {
+          clearInterval(timer)
+          timer = null
+        }
+        schedule()
+      },
+      render,
+      requestRefresh: refresh,
+
+      clear,
+    }
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : window)
+
+const QuotaBridge = globalThis.WJShareQuota.createDomController({
+  readOptionValue: function (el) { var score = parseScaleValue(el); return score == null ? getOptionLabelText(el) : String(score) },
+  requestRefresh: function () { var data = {type: 'QUOTA_REMAINING_REFRESH'}; if (window.messagePort) window.messagePort.postMessage(data); else window.parent.postMessage(data, '*') },
+})

@@ -1,4 +1,4 @@
-﻿"""
+"""
 自由模式问卷校验器。
 
 校验 survey-unified-generate.html 与 question_schema_generate.json 的一致性，
@@ -24,7 +24,21 @@ from typing import Any, Dict, List, Set, Tuple
 
 from utils.checkbox_choices import checkbox_option_count, normalize_checkbox_choices
 from utils.chart_html_syntax import validate_schema_generic_chart_html
+from utils.html_structure import validate_html_structure
 from utils.node_js_check import check_js_file
+from utils.validation_i18n import has_validation_next_question_text
+from utils.js_region_markers import (
+    JS_AREA_BEGIN,
+    JS_AREA_END,
+    extract_interaction_area,
+    has_interaction_area_begin,
+)
+from utils.css_region_markers import (
+    CSS_REGION_BEGIN,
+    CSS_REGION_END,
+    extract_custom_css_region,
+    has_custom_css_region_begin,
+)
 
 VALID_TYPES = {
     "RADIO",
@@ -52,42 +66,42 @@ def validate_answers(data: Any) -> List[str]:
     errors: List[str] = []
 
     if not isinstance(data, list):
-        errors.append("根节点必须是数组")
+        errors.append("Root node must be an array")
         return errors
 
     if len(data) == 0:
-        errors.append("answers 数组不能为空")
+        errors.append("answers array cannot be empty")
         return errors
 
     for idx, item in enumerate(data):
-        prefix = f"第 {idx + 1} 题"
+        prefix = f"Question {idx + 1}"
 
         if not isinstance(item, dict):
-            errors.append(f"{prefix}: 必须是对象")
+            errors.append(f"{prefix}: must be an object")
             continue
 
         if "data" not in item:
-            errors.append(f"{prefix}: 缺少 'data' 包装层")
+            errors.append(f"{prefix}: missing the 'data' wrapper layer")
             continue
 
         d = item["data"]
         if not isinstance(d, dict):
-            errors.append(f"{prefix}: 'data' 必须是对象")
+            errors.append(f"{prefix}: 'data' must be an object")
             continue
 
         # 必填字段
         if "questionUuid" not in d:
-            errors.append(f"{prefix}: 缺少 questionUuid")
+            errors.append(f"{prefix}: missing questionUuid")
         elif not isinstance(d.get("questionUuid"), str) or not d.get("questionUuid"):
-            errors.append(f"{prefix}: questionUuid 必须是非空字符串")
+            errors.append(f"{prefix}: questionUuid must be a non-empty string")
 
         qtype = d.get("questionType")
         if "questionType" not in d:
-            errors.append(f"{prefix}: 缺少 questionType")
+            errors.append(f"{prefix}: missing questionType")
         elif qtype not in VALID_TYPES:
             errors.append(
-                f"{prefix}: questionType '{qtype}' 不合法，"
-                f"必须是 {', '.join(sorted(VALID_TYPES))} 之一"
+                f"{prefix}: questionType '{qtype}' is invalid; "
+                f"it must be one of {', '.join(sorted(VALID_TYPES))}"
             )
 
         if qtype in VALID_TYPES:
@@ -96,7 +110,7 @@ def validate_answers(data: Any) -> List[str]:
         # 检查非法顶层字段（data 之外）
         for key in item:
             if key != "data":
-                errors.append(f"{prefix}: 不允许的顶层字段 '{key}'，只能用 'data'")
+                errors.append(f"{prefix}: disallowed top-level field '{key}'; only 'data' is allowed")
 
     return errors
 
@@ -107,72 +121,72 @@ def _validate_by_type(prefix: str, qtype: str, d: Dict[str, Any]) -> List[str]:
     if qtype == "RADIO":
         opts = d.get("options")
         if not isinstance(opts, list):
-            errors.append(f"{prefix}: RADIO 必须提供 options 数组")
+            errors.append(f"{prefix}: RADIO must provide an options array")
         elif len(opts) != 1:
-            errors.append(f"{prefix}: RADIO options 只能有 1 条（选中的那项）")
+            errors.append(f"{prefix}: RADIO options can only have 1 entry (the selected one)")
         else:
             errors.extend(_validate_option(prefix, opts[0]))
 
     elif qtype == "CHECKBOX":
         opts = d.get("options")
         if not isinstance(opts, list):
-            errors.append(f"{prefix}: CHECKBOX 必须提供 options 数组")
+            errors.append(f"{prefix}: CHECKBOX must provide an options array")
         elif len(opts) == 0:
-            errors.append(f"{prefix}: CHECKBOX options 不能为空（至少选一项）")
+            errors.append(f"{prefix}: CHECKBOX options cannot be empty (select at least one)")
         else:
             for oidx, opt in enumerate(opts):
                 errors.extend(_validate_option(f"{prefix} options[{oidx}]", opt))
 
     elif qtype == "TEXTAREA":
         if "value" not in d:
-            errors.append(f"{prefix}: TEXTAREA 必须提供 value")
+            errors.append(f"{prefix}: TEXTAREA must provide value")
         if d.get("textId") is not None:
-            errors.append(f"{prefix}: TEXTAREA textId 必须为 null")
+            errors.append(f"{prefix}: TEXTAREA textId must be null")
 
     elif qtype == "SCALE":
         score = d.get("score")
         if score is None:
-            errors.append(f"{prefix}: SCALE 必须提供 score")
+            errors.append(f"{prefix}: SCALE must provide score")
         elif not isinstance(score, (int, float)):
-            errors.append(f"{prefix}: SCALE score 必须是数字")
+            errors.append(f"{prefix}: SCALE score must be a number")
         if d.get("scaleId") is not None:
-            errors.append(f"{prefix}: SCALE scaleId 必须为 null")
+            errors.append(f"{prefix}: SCALE scaleId must be null")
 
     elif qtype == "MATRIX_SCALE":
         rows = d.get("matrixScaleAnswers")
         if not isinstance(rows, list) or len(rows) == 0:
-            errors.append(f"{prefix}: MATRIX_SCALE 必须提供非空 matrixScaleAnswers 数组")
+            errors.append(f"{prefix}: MATRIX_SCALE must provide a non-empty matrixScaleAnswers array")
         else:
             for ridx, row in enumerate(rows):
                 rp = f"{prefix} matrixScaleAnswers[{ridx}]"
                 if not isinstance(row, dict):
-                    errors.append(f"{rp}: 必须是对象")
+                    errors.append(f"{rp}: must be an object")
                     continue
                 if "rowTitle" not in row:
-                    errors.append(f"{rp}: 缺少 rowTitle")
+                    errors.append(f"{rp}: missing rowTitle")
                 if "score" not in row:
-                    errors.append(f"{rp}: 缺少 score")
+                    errors.append(f"{rp}: missing score")
                 elif not isinstance(row.get("score"), (int, float)):
-                    errors.append(f"{rp}: score 必须是数字")
+                    errors.append(f"{rp}: score must be a number")
 
     elif qtype == "UPLOAD":
         files = d.get("files")
         if not isinstance(files, list) or len(files) == 0:
-            errors.append(f"{prefix}: UPLOAD 必须提供非空 files 数组")
+            errors.append(f"{prefix}: UPLOAD must provide a non-empty files array")
         else:
             for fidx, f in enumerate(files):
                 fp = f"{prefix} files[{fidx}]"
                 if not isinstance(f, dict):
-                    errors.append(f"{fp}: 必须是对象")
+                    errors.append(f"{fp}: must be an object")
                     continue
                 if "url" not in f:
-                    errors.append(f"{fp}: 缺少 url")
+                    errors.append(f"{fp}: missing url")
                 if "fileName" not in f:
-                    errors.append(f"{fp}: 缺少 fileName")
+                    errors.append(f"{fp}: missing fileName")
 
     elif qtype == "GENERIC":
         if "value" not in d:
-            errors.append(f"{prefix}: GENERIC 建议提供 value 字段")
+            errors.append(f"{prefix}: GENERIC should provide a value field")
 
     return errors
 
@@ -180,14 +194,14 @@ def _validate_by_type(prefix: str, qtype: str, d: Dict[str, Any]) -> List[str]:
 def _validate_option(prefix: str, opt: Any) -> List[str]:
     errors: List[str] = []
     if not isinstance(opt, dict):
-        errors.append(f"{prefix}: option 必须是对象")
+        errors.append(f"{prefix}: option must be an object")
         return errors
     if "label" not in opt:
-        errors.append(f"{prefix}: option 缺少 label")
+        errors.append(f"{prefix}: option missing label")
     if "value" not in opt:
-        errors.append(f"{prefix}: option 缺少 value")
+        errors.append(f"{prefix}: option missing value")
     if opt.get("selected") is not True:
-        errors.append(f"{prefix}: option selected 必须为 true")
+        errors.append(f"{prefix}: option selected must be true")
     return errors
 
 
@@ -217,6 +231,11 @@ def _validate_schema_structure(schema: Dict[str, Any]) -> List[str]:
     防止 missing type / required 非 1/0 等导致 Java 端部分题目入库失败。
     """
     errors: List[str] = []
+    survey = schema.get("survey")
+    if not isinstance(survey, dict):
+        errors.append("schema.survey 必须是对象")
+    elif survey.get("freeMode") is not True:
+        errors.append("Free-mode output must include survey.freeMode=true")
     type_map = {
         "radioQuestions": "RADIO",
         "checkboxQuestions": "CHECKBOX",
@@ -235,62 +254,62 @@ def _validate_schema_structure(schema: Dict[str, Any]) -> List[str]:
             continue
         for idx, q in enumerate(questions):
             if not isinstance(q, dict):
-                errors.append(f"schema [{key}][{idx}]: 题目必须是对象")
+                errors.append(f"schema [{key}][{idx}]: question must be an object")
                 continue
             prefix = f"schema [{key}][{idx}] (code={q.get('code', 'N/A')})"
 
             # 必填字段检查
             for field in required_fields:
                 if field not in q:
-                    errors.append(f"{prefix}: 缺少必填字段 '{field}'")
+                    errors.append(f"{prefix}: missing required field '{field}'")
 
             # type 检查
             qtype = q.get("type")
             if qtype is not None and qtype not in VALID_TYPES:
                 errors.append(
-                    f"{prefix}: type '{qtype}' 不合法，必须是 {', '.join(sorted(VALID_TYPES))} 之一"
+                    f"{prefix}: type '{qtype}' is invalid; must be one of {', '.join(sorted(VALID_TYPES))}"
                 )
             if qtype is not None and qtype != expected_type:
                 errors.append(
-                    f"{prefix}: type '{qtype}' 与数组分类 '{key}' 不匹配（期望 '{expected_type}'）"
+                    f"{prefix}: type '{qtype}' does not match array category '{key}' (expected '{expected_type}')"
                 )
 
             # required 检查
             req = q.get("required")
             if req is not None and req not in (0, 1):
-                errors.append(f"{prefix}: required 必须是 0 或 1，当前值={req!r}")
+                errors.append(f"{prefix}: required must be 0 or 1; current value={req!r}")
 
             # sort 检查
             sort = q.get("sort")
             if sort is not None and (not isinstance(sort, int) or sort % 1000 != 0):
-                errors.append(f"{prefix}: sort 必须是 1000 的整数倍，当前值={sort!r}")
+                errors.append(f"{prefix}: sort must be a multiple of 1000; current value={sort!r}")
 
             # id 字段禁止
             if "id" in q:
-                errors.append(f"{prefix}: 禁止包含 'id' 字段")
+                errors.append(f"{prefix}: the 'id' field is forbidden")
 
             # 选项字段检查（RADIO / CHECKBOX）
             if expected_type in ("RADIO", "CHECKBOX"):
                 opts = q.get("options")
                 if not isinstance(opts, list) or len(opts) == 0:
-                    errors.append(f"{prefix}: 必须提供非空 options 数组")
+                    errors.append(f"{prefix}: a non-empty options array is required")
                 else:
                     for oidx, opt in enumerate(opts):
                         if not isinstance(opt, dict):
-                            errors.append(f"{prefix} options[{oidx}]: 必须是对象")
+                            errors.append(f"{prefix} options[{oidx}]: must be an object")
                             continue
                         if "label" not in opt:
-                            errors.append(f"{prefix} options[{oidx}]: 缺少 label")
+                            errors.append(f"{prefix} options[{oidx}]: missing label")
                         if "description" not in opt:
-                            errors.append(f"{prefix} options[{oidx}]: 缺少 description（即使没有也要写 ''）")
+                            errors.append(f"{prefix} options[{oidx}]: missing description (write '' even when there is none)")
 
             if expected_type == "CHECKBOX":
                 min_raw = q.get("minChoices")
                 max_raw = q.get("maxChoices")
                 if min_raw is not None and (not isinstance(min_raw, int) or min_raw < 1):
-                    errors.append(f"{prefix}: minChoices 必须 >= 1")
+                    errors.append(f"{prefix}: minChoices must be >= 1")
                 if max_raw is not None and (not isinstance(max_raw, int) or max_raw < 1):
-                    errors.append(f"{prefix}: maxChoices 必须 >= 1")
+                    errors.append(f"{prefix}: maxChoices must be >= 1")
                 if (
                     min_raw is not None
                     and max_raw is not None
@@ -298,7 +317,7 @@ def _validate_schema_structure(schema: Dict[str, Any]) -> List[str]:
                     and isinstance(max_raw, int)
                     and max_raw < min_raw
                 ):
-                    errors.append(f"{prefix}: maxChoices 必须 >= minChoices")
+                    errors.append(f"{prefix}: maxChoices must be >= minChoices")
 
     return errors
 
@@ -317,16 +336,16 @@ def _cross_validate(answers: List[Dict], schema: Dict[str, Any]) -> List[str]:
 
     for uuid, expected_type in schema_questions.items():
         if uuid not in answer_uuids:
-            errors.append(f"交叉校验: schema 中的题目 '{uuid}' 在 answers 中缺失")
+            errors.append(f"Cross-check: question '{uuid}' in schema is missing from answers")
         elif answer_uuids[uuid] != expected_type:
             errors.append(
-                f"交叉校验: 题目 '{uuid}' 类型不一致，"
-                f"schema 为 {expected_type}，answers 为 {answer_uuids[uuid]}"
+                f"Cross-check: question '{uuid}' type mismatch; "
+                f"schema is {expected_type}, answers is {answer_uuids[uuid]}"
             )
 
     for uuid in answer_uuids:
         if uuid not in schema_questions:
-            errors.append(f"交叉校验: answers 中的题目 '{uuid}' 在 schema 中不存在")
+            errors.append(f"Cross-check: question '{uuid}' in answers does not exist in schema")
 
     return errors
 
@@ -383,10 +402,10 @@ def _format_missing_schema_uuid_message(
     codes = sorted(
         code for code, info in code_uuid_map.items() if info.get("uuid") in missing_uuids
     )
-    code_hint = f"（涉及题目 code: {', '.join(codes)}）" if codes else ""
+    code_hint = f" (involving question code(s): {', '.join(codes)})" if codes else ""
     return (
-        f"schema 中有 {n} 道题的 uuid 在 HTML 中没有定位到{code_hint}，"
-        f"请自行排查修复；若自行验证 uuid 一致，则忽略此提示。"
+        f"{n} question uuid(s) in the schema were not located in the HTML{code_hint}; "
+        f"investigate and fix them; if you verified the uuids match, this hint can be ignored."
     )
 
 
@@ -394,8 +413,8 @@ def _format_extra_html_uuid_message(extra_uuids: Set[str]) -> str:
     n = len(extra_uuids)
     listed = ", ".join(sorted(extra_uuids))
     return (
-        f"HTML 中定位到 {n} 个 schema 未定义的 uuid: {listed}。"
-        f"请核对 data-question-uuid 与 question_schema_generate.json 是否一致。"
+        f"{n} uuid(s) located in the HTML are not defined in the schema: {listed}. "
+        f"Verify that data-question-uuid matches question_schema_generate.json."
     )
 
 
@@ -429,12 +448,12 @@ def _cross_validate_checkbox_html_attrs(html_content: str, schema: Dict[str, Any
             continue
         region = _extract_html_question_region(html_content, uid)
         if region is None:
-            errors.append(f"{code} (CHECKBOX) HTML 中找不到 data-question-uuid= {uid}")
+            errors.append(f"{code} (CHECKBOX) data-question-uuid= {uid} not found in the HTML")
             continue
         if "data-min-choices=" not in region:
-            errors.append(f"{uid} (CHECKBOX) 缺少 data-min-choices")
+            errors.append(f"{uid} (CHECKBOX) missing data-min-choices")
         if "data-max-choices=" not in region:
-            errors.append(f"{uid} (CHECKBOX) 缺少 data-max-choices")
+            errors.append(f"{uid} (CHECKBOX) missing data-max-choices")
         other_on = int(q.get("otherEnabled", 0) or 0) == 1
         opt_count = checkbox_option_count(q.get("options") or [], other_enabled=other_on)
         json_min, json_max = normalize_checkbox_choices(
@@ -444,11 +463,11 @@ def _cross_validate_checkbox_html_attrs(html_content: str, schema: Dict[str, Any
         html_max_match = re.search(r'data-max-choices="(\d+)"', region)
         if html_min_match and int(html_min_match.group(1)) != json_min:
             errors.append(
-                f"{uid} (CHECKBOX) data-min-choices 不一致: json={json_min}, html={html_min_match.group(1)}"
+                f"{uid} (CHECKBOX) data-min-choices mismatch: json={json_min}, html={html_min_match.group(1)}"
             )
         if html_max_match and int(html_max_match.group(1)) != json_max:
             errors.append(
-                f"{uid} (CHECKBOX) data-max-choices 不一致: json={json_max}, html={html_max_match.group(1)}"
+                f"{uid} (CHECKBOX) data-max-choices mismatch: json={json_max}, html={html_max_match.group(1)}"
             )
     return errors
 
@@ -458,7 +477,7 @@ def _check_free_answer_validation_js(html_content: str, work_dir: Path | None) -
     if "FREE_ANSWER_VALIDATION" in merged and "WJFreeValidation" in merged:
         return []
     return [
-        "survey-ui.js 缺少 FREE_ANSWER_VALIDATION / WJFreeValidation：请重新运行 generate_free_mode_skeleton.py 生成 survey-ui.js。"
+        "survey-ui.js is missing FREE_ANSWER_VALIDATION / WJFreeValidation: re-run generate_free_mode_skeleton.py to generate survey-ui.js."
     ]
 
 
@@ -483,15 +502,15 @@ def _cross_validate_html(html_content: str, schema: Dict[str, Any], work_dir: Pa
         unknown_codes = html_codes - schema_codes
         if unknown_codes:
             errors.append(
-                f"问卷脚本中使用了以下 code，但在 schema 中找不到对应题目: {', '.join(sorted(unknown_codes))}。"
-                f"schema 中的 code 为: {', '.join(sorted(schema_codes))}。"
-                f"请确保 JSON 的 'code' 字段与问卷脚本中的 questionUuid 值完全一致。"
+                f"The survey script uses the following code(s) but no matching question exists in the schema: {', '.join(sorted(unknown_codes))}. "
+                f"The schema codes are: {', '.join(sorted(schema_codes))}. "
+                f"Make sure the JSON 'code' field exactly matches the questionUuid values used in the survey script."
             )
         known_codes = html_codes & schema_codes
         if known_codes:
             errors.append(
-                f"问卷脚本中以下 code 未使用 UUID: {', '.join(sorted(known_codes))}。"
-                f"请使用 schema 中的 uuid 值作为 questionUuid 和 state.answers 键。"
+                f"The survey script uses the following code(s) instead of UUIDs: {', '.join(sorted(known_codes))}. "
+                f"Use the schema uuid values as the questionUuid and state.answers keys."
             )
 
     missing_in_html = schema_uuids - html_uuids
@@ -524,8 +543,8 @@ def _collect_free_mode_script_sources(html_content: str, work_dir: Path | None) 
 
 
 _SUBMIT_CHAIN_WARNING_SUFFIX = (
-    "若用户需求为「收集答案后不提交统计、仅展示测评结果」，可忽略；"
-    "否则请补全 submitSurvey() → SurveyDataBridge.submit(buildAnswers(), …) 提交链路。"
+    "If the user's need is 'collect answers without submitting statistics, only showing assessment results', this may be ignored; "
+    "otherwise complete the submit chain submitSurvey() → SurveyDataBridge.submit(buildAnswers(), …)."
 )
 
 
@@ -536,13 +555,13 @@ def _check_html_submit(html_content: str, work_dir: Path | None = None) -> List[
 
     if "SurveyDataBridge" not in all_script_content:
         warnings.append(
-            f"问卷脚本中未找到 SurveyDataBridge 引用。{_SUBMIT_CHAIN_WARNING_SUFFIX}"
+            f"No SurveyDataBridge reference found in the survey script. {_SUBMIT_CHAIN_WARNING_SUFFIX}"
         )
         return warnings
 
     if "SurveyDataBridge.submit" not in all_script_content:
         warnings.append(
-            f"问卷脚本中未找到 SurveyDataBridge.submit() 调用。{_SUBMIT_CHAIN_WARNING_SUFFIX}"
+            f"No SurveyDataBridge.submit() call found in the survey script. {_SUBMIT_CHAIN_WARNING_SUFFIX}"
         )
         return warnings
 
@@ -552,14 +571,14 @@ def _check_html_submit(html_content: str, work_dir: Path | None = None) -> List[
     )
     if not submit_calls:
         warnings.append(
-            f"无法解析 SurveyDataBridge.submit 的调用参数。{_SUBMIT_CHAIN_WARNING_SUFFIX}"
+            f"Could not parse the arguments of the SurveyDataBridge.submit call. {_SUBMIT_CHAIN_WARNING_SUFFIX}"
         )
     else:
         for call in submit_calls:
             call_str = call.strip()
             if not call_str:
                 warnings.append(
-                    f"SurveyDataBridge.submit() 被无参调用，建议传入 answers 和 originSurveyAnswer。"
+                    f"SurveyDataBridge.submit() is called without arguments; pass answers and originSurveyAnswer. "
                     f"{_SUBMIT_CHAIN_WARNING_SUFFIX}"
                 )
             elif (
@@ -567,7 +586,7 @@ def _check_html_submit(html_content: str, work_dir: Path | None = None) -> List[
                 and "originSurveyAnswer" not in call_str
             ):
                 warnings.append(
-                    "SurveyDataBridge.submit() 调用中似乎未包含 originSurveyAnswer（页面 HTML 快照）。"
+                    "The SurveyDataBridge.submit() call does not seem to include originSurveyAnswer (the page HTML snapshot). "
                     f"{_SUBMIT_CHAIN_WARNING_SUFFIX}"
                 )
 
@@ -578,7 +597,7 @@ def _collect_free_mode_css_sources(html_content: str, work_dir: Path | None) -> 
     """合并 head 内联 LLM CSS 区与 survey-ui.css（若存在且非占位）。"""
     parts: List[str] = []
     head = _extract_head_html(html_content)
-    if _CSS_REGION_BEGIN in head:
+    if has_custom_css_region_begin(head):
         parts.append(head)
     if work_dir is not None:
         css_path = work_dir / "survey-ui.css"
@@ -614,22 +633,23 @@ def _css_has_fixed_bottom_nav(css: str) -> bool:
 
 
 def _has_immersive_nav_intent(html_content: str, work_dir: Path | None) -> bool:
-    """JS/HTML 中是否存在沉浸式「下一题」导航意图。"""
+    """Detect structural navigation first, then localized or historical UI text."""
     js = _collect_free_mode_script_sources(html_content, work_dir)
     merged = f"{js}\n{html_content}"
     patterns = (
-        r"下一题",
         r"""data-nav\s*=\s*["']next["']""",
         r"survey-nav",
         r"data-nav-action",
     )
-    return any(re.search(p, merged) for p in patterns)
+    if any(re.search(p, merged) for p in patterns):
+        return True
+    return has_validation_next_question_text(html_content, js)
 
 
 _IMMERSIVE_NAV_LAYOUT_WARNING = (
-    "沉浸式布局风险：[data-question] 使用 position:absolute; top:0，且存在「下一题」导航，"
-    "但未见 position:fixed 底栏（含 bottom）。导航若插在题前兄弟节点易被题卡遮挡。"
-    "请改为 display:none/.active + fixed 底栏，或把导航挂进题卡内（见 F1 沉浸式分页契约第 5 条）。"
+    "Immersive-layout risk: [data-question] uses position:absolute; top:0 with a \"Next\" navigation, "
+    "but no position:fixed bottom bar (with bottom) is seen. A navigation inserted as a sibling before the question card can be covered by it."
+    "Switch to display:none/.active + a fixed bottom bar, or place the navigation inside the question card (see F1 immersive-pagination contract item 5)."
 )
 
 
@@ -652,9 +672,9 @@ _QUESTION_RULE_SELECTOR = (
 )
 
 _HIDE_ALL_FIRST_PAINT_WARNING = (
-    "白屏风险：[data-question] 默认 display:none，但无法证明首屏会显示"
-    "（无静态 .active / 无 showPage(n>=1) / showPage(0) 缺欢迎壳 / 无启动加 .active / 无套件 intro 启动显示）。"
-    "请补欢迎页与导航 DOM，或初始 showPage(1)，或保证启动逻辑给当前题加 .active。"
+    "White-screen risk: [data-question] defaults to display:none, but there is no proof the first screen will show "
+    " (no static .active / no showPage(n>=1) / showPage(0) missing welcome shell / no startup .active / no suite intro startup display)."
+    "Add a welcome page and navigation DOM, or initial showPage(1), or ensure the startup logic adds .active to the current question."
 )
 
 
@@ -838,6 +858,105 @@ def _check_hide_all_first_paint(
     return [_HIDE_ALL_FIRST_PAINT_WARNING]
 
 
+_HIDE_ALL_REVEAL_NOOP_WARNING = (
+    "White-screen risk: [data-question] defaults to display:none, and the survey script appears to reveal questions by "
+    "clearing the inline style with `el.style.display = ''`, removeProperty('display'), or removeAttribute('style'), "
+    "but no visible display rule for the question itself was found. Clearing the inline value may fall back to the "
+    "stylesheet's display:none. Check the actual visibility flow and ensure at least one currently valid question is "
+    "visible on first paint and after every page change. Set an explicit visible display value or toggle a class/attribute "
+    "whose CSS rule makes the question visible."
+)
+
+_JS_QUESTION_DISPLAY_CLEAR_PATTERNS = (
+    r"\.style\.display\s*=[^;\n]{0,80}?['\"]\s*['\"]",
+    r"\.style\.removeProperty\s*\(\s*['\"]display['\"]",
+    r"\.removeAttribute\s*\(\s*['\"]style['\"]",
+)
+
+_JS_QUESTION_DISPLAY_EXPLICIT_PATTERNS = (
+    r"\.style\.display\s*=\s*['\"](?:block|flex|grid|inline-block|table|table-row)['\"]",
+    r"\.style\.setProperty\s*\(\s*['\"]display['\"]\s*,\s*['\"](?:block|flex|grid|inline-block|table)['\"]",
+    r"['\"][^'\"]*display\s*:\s*(?:block|flex|grid|inline-block|table)\b",
+)
+
+
+_QUESTION_REVEAL_SELECTOR = (
+    r"^\[data-question\](?::[a-zA-Z-]+(?:\([^)]*\))?|\.[a-zA-Z0-9_-]+|\[[^\]]+\])+$"
+)
+
+
+def _css_has_question_reveal_rule(css: str) -> bool:
+    """Return whether a class/attribute selector makes the question itself visible."""
+    if not css or not css.strip():
+        return False
+    css_stripped = _strip_css_comments(css)
+    pattern = _QUESTION_RULE_SELECTOR + r"(?:\.[a-zA-Z0-9_-]+|\[[^\]]+\])*[^{]*\{([^}]*)\}"
+    for match in re.finditer(pattern, css_stripped, re.IGNORECASE | re.DOTALL):
+        selector_text = match.group(0).split("{", 1)[0]
+        subject = re.split(r"[\s>+~]+", selector_text.strip())[-1]
+        if not re.match(_QUESTION_REVEAL_SELECTOR, subject, re.IGNORECASE):
+            continue
+        if re.search(
+            r"display\s*:\s*(?:block|flex|grid|inline-block|table)\b",
+            match.group(1),
+            re.IGNORECASE,
+        ):
+            return True
+    return False
+
+
+def _js_reveals_question_with_explicit_display(js: str) -> bool:
+    """Return whether the script restores a visible display value."""
+    if not js:
+        return False
+    stripped = _strip_js_comments(js)
+    return any(re.search(p, stripped, re.IGNORECASE) for p in _JS_QUESTION_DISPLAY_EXPLICIT_PATTERNS)
+
+
+def _js_reveals_question_by_clearing_display(js: str) -> bool:
+    """Return whether the script clears inline display instead of assigning a visible value."""
+    if not js:
+        return False
+    stripped = _strip_js_comments(js)
+    return any(re.search(p, stripped, re.IGNORECASE) for p in _JS_QUESTION_DISPLAY_CLEAR_PATTERNS)
+
+
+_RENDER_GUARD_BLOCK_RE = re.compile(
+    r"/\*\s*=*\s*RENDER_GUARD BEGIN[\s\S]*?RENDER_GUARD END\s*=*\s*\*/",
+    re.IGNORECASE,
+)
+
+
+def _strip_render_guard(html_content: str) -> str:
+    """Exclude the guard's root-container reveal from question visibility analysis."""
+    return _RENDER_GUARD_BLOCK_RE.sub("", html_content)
+
+
+def _check_hide_all_reveal_noop(
+    html_content: str, work_dir: Path | None = None
+) -> List[str]:
+    """Warn when CSS hides all questions and JS only clears inline display.
+
+    Static analysis cannot fully understand CSS cascade, parent state, runtime classes,
+    or animation-driven implementations, so this finding remains non-blocking.
+    """
+    css = _collect_free_mode_css_sources(html_content, work_dir)
+    if not _css_hides_all_questions(css):
+        return []
+    if _css_has_question_reveal_rule(css):
+        return []
+
+    js = _collect_free_mode_script_sources(_strip_render_guard(html_content), work_dir)
+    if not js:
+        return []
+    if _js_reveals_question_with_explicit_display(js):
+        return []
+    if not _js_reveals_question_by_clearing_display(js):
+        return []
+
+    return [_HIDE_ALL_REVEAL_NOOP_WARNING]
+
+
 def _has_dynamic_answer_writes(all_script: str) -> bool:
     """是否通过变量键写入 state.answers（如翻页模板 state.answers[uuid]）。"""
     patterns = (
@@ -888,22 +1007,21 @@ def _check_answer_key_consistency(html_content: str, work_dir: Path | None = Non
 
     if only_reads:
         errors.append(
-            f"读取了未赋值的 state.answers 键: {', '.join(sorted(only_reads))}。"
-            f"存取键名必须一致（推荐统一使用 UUID 作为键）。"
+            f"Read an unassigned state.answers key: {', '.join(sorted(only_reads))}. "
+            f"Read/write key names must match (recommend using UUID as the key consistently)."
         )
 
     return errors
 
 
-_CSS_REGION_BEGIN = "LLM 自定义 CSS 区域 BEGIN"
-_CSS_REGION_END = "LLM 自定义 CSS 区域 END"
+_CSS_REGION_BEGIN = CSS_REGION_BEGIN
+_CSS_REGION_END = CSS_REGION_END
 _CSS_PLACEHOLDER_MARKERS = ("自由模式 CSS 占位",)
 _CSS_MISSING_MESSAGE = (
-    "卷面缺少可渲染的自定义样式：请在 survey-ui.css 的 LLM 自定义 CSS 区补充各题型样式"
+    'The form lacks renderable custom styles: add per-type styles in the custom CSS region of survey-ui.css (marked LLM custom CSS area BEGIN/END)'
 )
 _CSS_FILE_MISSING_MESSAGE = (
-    "survey-ui.css 不存在。HTML 已外链 ./survey-ui.css，入库与渲染需要该文件。"
-    "请在当前工作目录补写自由模式样式骨架（含「LLM 自定义 CSS 区域 BEGIN/END」），"
+    'survey-ui.css does not exist. The HTML links ./survey-ui.css; persistence and rendering need this file. Write a free-mode style skeleton in the current working directory (including the LLM custom CSS area BEGIN/END markers), '
 )
 
 
@@ -916,12 +1034,12 @@ def _check_survey_ui_css_file_exists(html: str, work_dir: Path | None) -> List[s
     css_path = work_dir / "survey-ui.css"
     if css_path.is_file():
         return []
-    return [f"{_CSS_FILE_MISSING_MESSAGE} 期望路径: {css_path}"]
+    return [f"{_CSS_FILE_MISSING_MESSAGE} Expected path: {css_path}"]
 
-_JS_REGION_BEGIN = "LLM 自定义交互逻辑区域 BEGIN"
-_JS_REGION_END = "LLM 自定义交互逻辑区域 END"
+_JS_REGION_BEGIN = JS_AREA_BEGIN
+_JS_REGION_END = JS_AREA_END
 _JS_PLACEHOLDER_MARKERS = ("自由模式 JS 占位",)
-_JS_MISSING_MESSAGE = "卷面缺少可运行的交互逻辑：请在 survey-ui.js 补充交互逻辑"
+_JS_MISSING_MESSAGE = "the form lacks runnable interaction logic; add interaction logic in survey-ui.js"
 
 
 def _strip_css_comments(css: str) -> str:
@@ -929,11 +1047,7 @@ def _strip_css_comments(css: str) -> str:
 
 
 def _extract_llm_css_region(text: str) -> str:
-    begin_idx = text.find(_CSS_REGION_BEGIN)
-    end_idx = text.find(_CSS_REGION_END)
-    if begin_idx == -1 or end_idx == -1 or end_idx <= begin_idx:
-        return ""
-    return text[begin_idx + len(_CSS_REGION_BEGIN) : end_idx]
+    return extract_custom_css_region(text)
 
 
 def _has_actual_css_in_llm_region(text: str) -> bool:
@@ -951,7 +1065,7 @@ def _extract_head_html(html: str) -> str:
 def _has_head_inline_llm_css(html: str) -> bool:
     """仅检查 head 内联 LLM CSS 区（不含 GENERIC 题 per-question style）。"""
     head = _extract_head_html(html)
-    if _CSS_REGION_BEGIN not in head:
+    if not has_custom_css_region_begin(head):
         return False
     return _has_actual_css_in_llm_region(head)
 
@@ -982,11 +1096,7 @@ def _strip_js_comments(js: str) -> str:
 
 
 def _extract_llm_js_region(text: str) -> str:
-    begin_idx = text.find(_JS_REGION_BEGIN)
-    end_idx = text.find(_JS_REGION_END)
-    if begin_idx == -1 or end_idx == -1 or end_idx <= begin_idx:
-        return ""
-    return text[begin_idx + len(_JS_REGION_BEGIN) : end_idx]
+    return extract_interaction_area(text)
 
 
 def _has_actual_js_in_llm_region(text: str) -> bool:
@@ -1001,9 +1111,9 @@ def _has_body_inline_llm_js(html: str) -> bool:
     """检查 body 或全文档内联 script 是否含 LLM JS 区且有实质逻辑。"""
     body_match = re.search(r"<body\b[^>]*>(.*?)</body>", html, re.IGNORECASE | re.DOTALL)
     body = body_match.group(1) if body_match else html
-    if _JS_REGION_BEGIN not in body and _JS_REGION_BEGIN not in html:
+    if not has_interaction_area_begin(body) and not has_interaction_area_begin(html):
         return False
-    target = body if _JS_REGION_BEGIN in body else html
+    target = body if has_interaction_area_begin(body) else html
     return _has_actual_js_in_llm_region(target)
 
 
@@ -1052,9 +1162,10 @@ def _check_survey_ui_js_syntax(work_dir: Path | None) -> List[str]:
     errors, _node_skipped = check_js_file(
         js_path,
         skip_message=(
-            "[SKIP] node 未安装，已跳过 survey-ui.js 的 node --check。"
-            "请自行复核 JS 语法（注释边界完整、无裸露中文/残缺 /* */、括号与 IIFE 配对）；"
-            f"有 node 时优先: node --check {js_path}"
+            "[SKIP] node is not installed; skipping node --check on survey-ui.js. "
+            "Manually re-verify the JS syntax (complete comment boundaries, no bare "
+            "Chinese/truncated /* */, matched parentheses and IIFEs); when node is "
+            f"available, prefer: node --check {js_path}"
         ),
     )
     return errors
@@ -1067,7 +1178,7 @@ def _check_render_guard(html_content: str) -> List[str]:
     errors: List[str] = []
     if 'data-survey-role="survey"' not in html_content:
         errors.append(
-            "缺少根容器 [data-survey-role=\"survey\"]：题目必须包裹在该根容器内（基座/桥定位题目都依赖它）。"
+            "Missing root container [data-survey-role=\"survey\"]: questions must be wrapped in this root container (the base/bridge locate questions with it)."
         )
     return errors
 
@@ -1084,10 +1195,13 @@ def run_html_checks(
     errors: List[str] = []
     warnings: List[str] = []
     if not html_path.exists():
-        errors.append(f"HTML 文件不存在: {html_path}")
+        errors.append(f"HTML file does not exist: {html_path}")
         return errors, warnings
 
     html_content = html_path.read_text(encoding="utf-8")
+    structure_errors, structure_warnings = validate_html_structure(html_content)
+    errors.extend(structure_errors)
+    warnings.extend(structure_warnings)
     resolved_work_dir = work_dir if work_dir is not None else html_path.parent
     errors.extend(_check_survey_ui_css_file_exists(html_content, resolved_work_dir))
     errors.extend(_check_css_structure(html_content, resolved_work_dir))
@@ -1096,6 +1210,7 @@ def run_html_checks(
     warnings.extend(_check_html_submit(html_content, resolved_work_dir))
     warnings.extend(_check_immersive_nav_layout(html_content, resolved_work_dir))
     warnings.extend(_check_hide_all_first_paint(html_content, resolved_work_dir))
+    warnings.extend(_check_hide_all_reveal_noop(html_content, resolved_work_dir))
     errors.extend(_check_answer_key_consistency(html_content, resolved_work_dir))
     errors.extend(_check_render_guard(html_content))
     errors.extend(_check_free_answer_validation_js(html_content, resolved_work_dir))
@@ -1108,8 +1223,8 @@ def run_html_checks(
         remaining_codes = {v for v in html_values if not _looks_like_uuid(v)}
         if remaining_codes:
             errors.append(
-                f"HTML 中仍有以下 code 字面量未使用 UUID: {', '.join(sorted(remaining_codes))}。"
-                f"请确保 questionUuid 和 state.answers 键均使用 schema 中的 uuid 值。"
+                f"The HTML still has the following code literals not using UUID: {', '.join(sorted(remaining_codes))}. "
+                f"Make sure questionUuid and state.answers keys both use the uuid values from the schema."
             )
 
         errors.extend(_cross_validate_html(html_content, schema, resolved_work_dir))
@@ -1180,19 +1295,19 @@ def _extract_schema_questions(schema: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="自由模式提交数据校验器")
-    parser.add_argument("--json", help="answers JSON 文件路径")
-    parser.add_argument("--schema", help="question_schema_generate.json 路径（用于交叉校验）")
-    parser.add_argument("--html", help="survey-unified-generate.html 路径（检查问卷脚本中的提交调用）")
+    parser = argparse.ArgumentParser(description="Free-mode survey submission-data validator")
+    parser.add_argument("--json", help="path to the answers JSON file")
+    parser.add_argument("--schema", help="path to question_schema_generate.json (for cross-validation)")
+    parser.add_argument("--html", help="path to survey-unified-generate.html (checks the submit call in the survey script)")
     parser.add_argument(
         "--dir",
         default=None,
-        help="产物工作目录；校验通过后将删除该目录下 *spec.json 草稿（默认从 --schema/--html 推断）",
+        help="artifact working directory; deletes the *spec.json draft there after validation (defaults to inferring from --schema/--html)",
     )
     parser.add_argument(
         "--keep-spec",
         action="store_true",
-        help="校验通过后保留 spec 草稿（调试用）",
+        help="keep the spec draft after validation (for debugging)",
     )
     args = parser.parse_args()
 
@@ -1206,9 +1321,9 @@ def main() -> int:
             try:
                 loaded_schema = json.loads(schema_path.read_text(encoding="utf-8"))
             except Exception as e:
-                all_errors.append(f"Schema 解析失败: {e}")
+                all_errors.append(f"Schema parse failed: {e}")
         else:
-            all_errors.append(f"Schema 文件不存在: {schema_path}")
+            all_errors.append(f"Schema file does not exist: {schema_path}")
 
     work_dir: Path | None = Path(args.dir).resolve() if args.dir else None
 
@@ -1221,13 +1336,13 @@ def main() -> int:
             all_errors.extend(html_errors)
             all_warnings.extend(html_warnings)
         except Exception as e:
-            all_errors.append(f"HTML 校验失败: {e}")
+            all_errors.append(f"HTML validation failed: {e}")
 
     # 校验 answers JSON
     if args.json:
         json_path = Path(args.json)
         if not json_path.exists():
-            all_errors.append(f"JSON 文件不存在: {json_path}")
+            all_errors.append(f"JSON file does not exist: {json_path}")
         else:
             try:
                 with json_path.open("r", encoding="utf-8") as f:
@@ -1243,26 +1358,26 @@ def main() -> int:
                         all_errors.extend(_validate_schema_structure(schema))
                         all_errors.extend(_cross_validate(data, schema))
                     else:
-                        all_errors.append(f"Schema 文件不存在: {schema_path}")
+                        all_errors.append(f"Schema file does not exist: {schema_path}")
             except json.JSONDecodeError as e:
-                all_errors.append(f"JSON 解析失败: {e}")
+                all_errors.append(f"JSON parse failed: {e}")
 
     all_errors = _dedupe_messages(all_errors)
     all_warnings = _dedupe_messages(all_warnings)
 
     if all_errors:
-        print(f"❌ 校验失败，发现 {len(all_errors)} 处错误:")
+        print(f"[FAIL] Validation failed with {len(all_errors)} error(s):")
         for err in all_errors:
             print(f"  - {err}")
         if all_warnings:
-            print(f"\n⚠ 另有 {len(all_warnings)} 处警告（不阻断校验）:")
+            print(f"\n[WARN] {len(all_warnings)} nonblocking warning(s):")
             for warn in all_warnings:
                 print(f"  - {warn}")
         return 1
 
-    print("✅ 校验通过")
+    print("[PASS] Validation passed")
     if all_warnings:
-        print(f"⚠ 发现 {len(all_warnings)} 处警告（不阻断校验）:")
+        print(f"[WARN] {len(all_warnings)} nonblocking warning(s):")
         for warn in all_warnings:
             print(f"  - {warn}")
 
@@ -1285,7 +1400,7 @@ def main() -> int:
                     path.unlink()
                     removed.append(path.resolve())
             if removed:
-                print(f"已清理 spec 草稿 ({len(removed)} 个):")
+                print(f"Cleaned spec drafts ({len(removed)} file(s)):")
                 for p in removed:
                     print(f"  - {p}")
 

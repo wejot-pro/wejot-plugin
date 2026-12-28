@@ -17,3 +17,9 @@ All generate/append/rebuild/assessment/exam scripts accept `--locale` (command e
 ## Platform-unsupported languages (e.g. Korean)
 
 Pass an extra language dict JSON with `--i18n-dict {file}` (`{locale: {key: value}}`); you may write only some keys; unprovided keys auto-fallback to `en-US`; the key list and Korean example are in `i18n-dict.example.json`; full explanation in `i18n-dict.md`. When the script hits an unbuilt language without this parameter, it warns on stderr.
+
+## Standard-mode configuration region
+
+Standard generators write per-survey UI copy inside the uniquely marked `SURVEY_UI_CONFIG_BEGIN/END` block in the business-logic extension area. The shared `SURVEY_UI_INFRA_BEGIN/END` base stays language-neutral and must not be edited for localization. Publication replaces the runtime base while preserving this configuration region.
+
+Omitted `--locale` preserves an existing standard-mode configuration; a new survey without one uses Chinese defaults. Explicit `--locale` updates the configuration, including during an append. Later edits and rebuilds must preserve the configuration block and intentional copy overrides. Do not add DOMContentLoaded handlers, manually initialize the runtime, or rerun initialization to change language.

@@ -9,7 +9,20 @@
         "sampleTaskPriceDetail",
         "getSurveyTotalSetting",
         "updateSurveySettings",
-        "invalidateSurveyAnswers"
+        "invalidateSurveyAnswers",
+        "getSampleTaskConfig",
+        "setSampleTargeting",
+        "setSampleQuotas",
+        "listSampleScreeningQuestions",
+        "setSampleScreening",
+        "getExternalLinkTaskPageUrl",
+        "preflightExternalLink",
+        "listExternalLinkTasks",
+        "getExternalLinkTask",
+        "getExternalLinkTaskStats",
+        "getExternalLinkAnswers",
+        "markExternalLinkAnswers",
+        "getExternalLinkConfigGuide"
       ]
     }
   }

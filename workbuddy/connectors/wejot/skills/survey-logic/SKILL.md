@@ -1,6 +1,6 @@
 ---
 name: survey-logic
-description: Use when the user message or attachment contains runtime logic such as questionnaire jumps, termination, show/hide, mutual exclusion, max-choices, randomization, derived answers, option references, or dynamic candidate items; also used for modifying and accepting such logic.
+description: Use when the user message or attachment contains runtime logic such as survey jumps (跳转), termination, show/hide (显隐), mutual exclusion, max-choices, randomization, derived answers, option references, or dynamic candidate items; also used for modifying and accepting such logic.
 ---
 
 ## Applicable scenarios
@@ -13,11 +13,13 @@ Use this skill when the need involves **jump by option**, **same-page show/hide*
 
 ## Before you start: four-step preparation
 
+If a traditional fill-in survey requires respondents to enter information as an entry condition, confirm with the user whether it should be treated as survey questions and submitted with the answers; reuse any existing confirmation. Unless the user explicitly specifies otherwise, treat identity-verification information as survey question answers and submit it with the survey for persistence. For entry data or answer whitelists that need ongoing maintenance, clarify the authoritative source and update method with the user before implementation.
+
 ### Step 1 — Prepare the base preview first
 
 For a new questionnaire, first use the host's survey-authoring workflow to generate a structurally valid
 `survey-unified-generate.html` / `question_schema_generate.json` preview; reuse an existing valid preview when available.
-After the preview is done, build the requirement coverage and logic TODO before any business-logic write.
+Do not write business logic before the preview exists and the scoped logic TODO has been prepared.
 
 ### Step 2 — Generate the logic TODO
 
@@ -33,17 +35,17 @@ Implement the TODO item by item according to [`references/logic-todo-workflow.md
 
 ### Step 3 — Determine the mode
 
-Run in the current survey workspace:
+Run against the explicit survey artifact directory supplied by the current task (replace `<survey-dir>` in the command):
 
 ```bash
-d="{current working directory}"; h="$d/survey-unified-generate.html"; j="$d/question_schema_generate.json"; [ ! -f "$h" ] || [ ! -f "$j" ] && echo SURVEY_MODE=CREATE || { grep -qE 'data-survey-mode="free"|LLM 自定义 CSS 区域 BEGIN' "$h" && echo SURVEY_MODE=FREE || echo SURVEY_MODE=STANDARD; }
+d="<survey-dir>"; h="$d/survey-unified-generate.html"; j="$d/question_schema_generate.json"; [ ! -f "$h" ] || [ ! -f "$j" ] && echo SURVEY_MODE=CREATE || { grep -qE 'data-survey-mode="free"|LLM custom CSS area BEGIN|LLM 自定义 CSS 区域 BEGIN' "$h" && echo SURVEY_MODE=FREE || echo SURVEY_MODE=STANDARD; }
 ```
 
 | Command output | Logic code landing |
 |------|------|
 | `SURVEY_MODE=CREATE` | First use the available survey-authoring workflow to generate the form, then come back |
-| `SURVEY_MODE=FREE` | `survey-ui.js` → `LLM 自定义交互逻辑区域 BEGIN/END` (legacy: HTML inline `<script>` custom area) |
-| `SURVEY_MODE=STANDARD` | `survey-ui.js` → `业务逻辑扩展区 BEGIN/END` |
+| `SURVEY_MODE=FREE` | `survey-ui.js` → `LLM custom interaction area BEGIN/END` (legacy Chinese `LLM 自定义交互逻辑区域 BEGIN/END` remains valid; legacy HTML inline `<script>` custom area) |
+| `SURVEY_MODE=STANDARD` | `survey-ui.js` → `Business logic extension area BEGIN/END` (legacy Chinese `业务逻辑扩展区 BEGIN/END` remains valid) |
 
 ### Step 4 — Locate questions from HTML (true source)
 
@@ -69,7 +71,7 @@ Long questionnaires: **forbidden to read the whole HTML file**; expand locally b
 ### Step 4 — Read the survey-ui.js landing section
 
 ```bash
-grep -n "业务逻辑扩展区 BEGIN\|LLM 自定义交互逻辑区域 BEGIN" survey-ui.js
+grep -n "Business logic extension area BEGIN\|业务逻辑扩展区 BEGIN\|LLM custom interaction area BEGIN\|LLM 自定义交互逻辑区域 BEGIN" survey-ui.js
 ```
 
 - Standard mode: the base's ~750 lines are read-only; logic is written only between BEGIN/END. For fixes or resets, inspect the local reference copy [`references/survey-ui.js`](references/survey-ui.js).
@@ -81,7 +83,7 @@ grep -n "业务逻辑扩展区 BEGIN\|LLM 自定义交互逻辑区域 BEGIN" sur
 ### Long-code landing constraints
 
 - Implement logic in small blocks by responsibility: constants/normalized reads, visibility, dynamic candidates, random assignment, and exposure recording are edited separately; run `node --check survey-ui.js` immediately after each edit.
-- Forbidden: replacing the whole `survey-ui.js` in one edit, or assembling all questions and logic in one oversized execution. If syntax validation fails, only roll back and fix the latest block; never keep appending to a broken file.
+- Forbidden: replacing the whole `survey-ui.js` in one edit, or assembling all questions and logic in one oversized edit or script. If syntax validation fails, only roll back and fix the latest block; never keep appending to a broken file.
 - Prefer reading long Chinese stems and candidate options from the generated HTML/JSON and reusing them as arrays or canonical objects, avoiding nested quotes, ad-hoc substrings, and cross-segment string concatenation.
 
 ---
@@ -100,7 +102,9 @@ If the review finds a defect, fix the concrete finding, re-run the relevant loca
 
 ### Landing & constraints
 
-- Code goes inside `业务逻辑扩展区 BEGIN/END`, registered via `window.SurveyRuntime.registerUserLogic()`.
+- Code goes inside `Business logic extension area BEGIN/END` (legacy Chinese `业务逻辑扩展区 BEGIN/END` remains valid), registered via `window.SurveyRuntime.registerUserLogic()`.
+- Do not delete or modify the `SURVEY_UI_INFRA_BEGIN/END` base region or the `window.SurveyRuntime` export. If a change outside the extension region is required, rerun the generator instead of rewriting the base by hand.
+- Preserve the generator-maintained `SURVEY_UI_CONFIG_BEGIN/END` block inside the extension region when editing business logic. Its synchronous `SurveyRuntime.configure(...)` call must remain outside `registerUserLogic`; do not edit the shared base for per-survey language. The base initializes pagination/UI only after the complete script has executed and the DOM is ready, then runs registered business callbacks and draft restoration in that order. Do not manually initialize or reinitialize the runtime.
 - `registerUserLogic()` only registers callbacks; the base runs the callbacks uniformly in a microtask after `initSurvey()` completes and the current script call stack exits (falls back to a macrotask when microtasks are unsupported); **no need to listen for `DOMContentLoaded`**.
 - Before the first callback execution, declare and initialize all state variables used by updaters (including signatures, derived answers, and caches), then call `fullRecalc()`; prefer placing state before the registration call for readability, but you cannot conclude TDZ merely because the state declaration sits after `registerUserLogic()`. Only when an actual execution path reads a variable before its `let`/`const` initialization does a `ReferenceError` temporary dead zone fire and break business logic.
 - For show/hide logic, don't manually clear answers via DOM (e.g. `cb.checked = false`); just hide the question.
@@ -222,7 +226,7 @@ Ordinary show/hide/jumps may take a signature of the driver answer to avoid repe
 - **Same-page show/hide**: `setLogicQuestionVisibility(uuid, visible)`
 - **Cross-page jumps**: same-page stacking during generate (recommended); when unavoidable, `window._surveyPagination.show(pageIndex)`
 - **Direct termination**: `SurveyRuntime.terminateSurvey({ keepQuestionUuids })`; calling `submitSurvey()` directly to bypass remaining required-question coordination is forbidden
-- **In-form end persistence without jump** (optional): `SurveyDataBridge.submitAndStay({ answers })` — persists answers without triggering the host jump; use this API when showing the results page, don't drive jumps with `submitSurvey()`
+- **In-form end persistence without jump** (optional): `SurveyDataBridge.submitAndStay({ answers })` — persists a formal submission without triggering the host jump; keep the default snapshot unless the user explicitly asks not to record it. For retakes or multiple rounds, first read [`../survey-create/references/retake-pattern.md`](../survey-create/references/retake-pattern.md) and submit only at the designated final submission point.
 
 Module guidance, recall scope, and answering criteria from the source material are visible question-surface requirements; they must land in the spec's question descriptions or via `setQuestionContent()`, not remain only in TODO, comments, or logic code. If a module's first question can be hidden by a branch, the hint must be placed on the first question visible on every path, and synced to the currently first-visible question as state changes, ensuring every legal branch sees it. The hint target must be decided by explicit branch state or real visibility; inferring visibility from "whether the entry question already has an answer" is forbidden, because the question can remain visible after the user manually answers.
 
@@ -230,7 +234,7 @@ When multiple sources require the user to choose a branch, before coding you mus
 
 ### Custom question type (type=39)
 
-- Follow the available component-authoring guidance: `data-answer-keys`, `submitGenericAnswer`, and the component's answer contract remain unchanged.
+- Follow the component-authoring guidance in `survey-components`: `data-answer-keys`, `submitGenericAnswer`, and the component's answer contract remain unchanged.
 - Logic listening uses `onLogicAnswerChange` + `getLogicAnswer(uuid)`.
 - Pre-submit backfill: `window.addEventListener('survey:before-submit', handler)`.
 
@@ -240,25 +244,25 @@ When multiple sources require the user to choose a branch, before coding you mus
 
 **Mixing `SurveyRuntime` is forbidden** — free-mode `survey-ui.js` has no SurveyRuntime base; don't call the standard mode's `enableLocalDraftResume`.
 
-### Same-device answer draft (skeleton default)
+### Same-device answer draft (off by default in the skeleton)
 
-- New free-form skeletons restore **`state.answers` (answers)** from localStorage by default; **page number is not restored by default** (may stop at Q1 with options still selected).
-- **Forbidden** to hand-write another answers draft in the LLM area.
-- When the user explicitly asks to "stay on the original page": page navigation `notifyFreeDraftPage(n)` + `window.onFreeDraftPageRestore = (p) => showPage(p)`.
-- Disable: `window.SURVEY_FREE_ANSWER_DRAFT_DEFAULT = false` (at the start of the LLM custom area).
-- **Same device only**; promising cross-device resume is forbidden.
+- New free-form skeletons have same-device drafts **disabled by default**. When the user explicitly asks for answers to survive a refresh or reopening the page, set `window.SURVEY_FREE_ANSWER_DRAFT_DEFAULT = true;` in `survey-ui.js`.
+- Once enabled, the base restores **`state.answers` (answers)** from localStorage; **page number is not restored by default** (the survey may return to Q1 with prior answers still selected).
+- **Do not** hand-write another answers draft in the LLM area.
+- When the user explicitly asks to resume on the previous page, call `notifyFreeDraftPage(n)` during pagination and set `window.onFreeDraftPageRestore = (p) => showPage(p)`.
+- **Same device only**; do not promise cross-device resume.
 
 ### Answer flow & landing
 
 | Topic | Key points |
 |------|------|
-| Landing | `LLM 自定义交互逻辑区域 BEGIN/END` |
+| Landing | `LLM custom interaction area BEGIN/END` (legacy Chinese `LLM 自定义交互逻辑区域 BEGIN/END` remains valid) |
 | Answers | options/input → `state.answers`; `surveyAnswerChanged` is **not** auto-dispatched |
 | Listening | hook after base event handling, or wrap existing handlers; **can't** copy `onLogicAnswerChange` |
 | UUID | `[data-question][data-question-index="N"]` or `data-code`; **not** `.q[...]` |
 | optionValue | HTML is often `"1"`/`"2"`/`"3"`; align with `state.answers[uuid][].value` |
 | Submit | `SurveyDataBridge.submit(buildAnswers(), document.documentElement.outerHTML)` |
-| In-form end persistence | `SurveyDataBridge.submitAndStay({ answers: buildAnswers(), snapshot: false })` — persists without jumping to the host completion page; see [`references/submit-stay-pattern.md`](references/submit-stay-pattern.md) |
+| In-form end persistence | `SurveyDataBridge.submitAndStay({ answers: buildAnswers() })` — persists a formal submission without jumping to the host completion page; keep the default snapshot unless explicitly told not to record it. See [`references/submit-stay-pattern.md`](references/submit-stay-pattern.md) |
 
 ### Show/hide & buildAnswers
 
@@ -288,7 +292,7 @@ No `_surveyPagination`. When implementing pagination yourself in free mode, foll
 | Conditional option references | `setQuestionItems` + `getQuestionItemsExposure` | manage option DOM/state.answers in business area; submit exposure data in buildAnswers |
 | Low-score follow-ups | read `.value`; dynamic matrix aligned with reference and exposure | read state.answers scores, manage show/hide yourself |
 | Direct termination | `SurveyRuntime.terminateSurvey({ keepQuestionUuids })` | hide/filter remaining required questions, then call `submitSurvey()` / `SurveyDataBridge.submit(buildAnswers(), …)` |
-| In-form end persistence | `SurveyDataBridge.submitAndStay({ answers, snapshot: false })` | same; show the in-form end DOM first, then persist — see [`references/submit-stay-pattern.md`](references/submit-stay-pattern.md) |
+| In-form end persistence | `SurveyDataBridge.submitAndStay({ answers })` | same; show the in-form end DOM first, then persist; intermediate round results must not call it — see [`references/submit-stay-pattern.md`](references/submit-stay-pattern.md) |
 | Multi-module mutual exclusion | same-page stacking + batch `setLogicQuestionVisibility` | same-page stacking + batch DOM show/hide |
 | Custom question pre-submit backfill | `survey:before-submit` | same (if the bridge is loaded) |
 | Oscillation | answer-signature debounce | same |
@@ -320,12 +324,12 @@ Before finishing complex logic, complete the independent delivery review describ
 
 **Standard mode**
 
-- [ ] Logic only inside `业务逻辑扩展区 BEGIN/END`
+- [ ] Logic only inside `Business logic extension area BEGIN/END` (legacy Chinese boundary remains valid)
 - [ ] Show/hide uses `SurveyRuntime.setLogicQuestionVisibility`, not the legacy global
 
 **Free mode**
 
-- [ ] Logic in `LLM 自定义交互逻辑区域`; no SurveyRuntime calls
+- [ ] Logic in `LLM custom interaction area` (legacy Chinese boundary remains valid); no SurveyRuntime calls
 - [ ] `buildAnswers()` excludes questions with `data-logic-visible="false"`
 
 ---
@@ -333,8 +337,8 @@ Before finishing complex logic, complete the independent delivery review describ
 ## Efficient code reading
 
 ```bash
-grep -n "业务逻辑扩展区 BEGIN" survey-ui.js
-grep -n "LLM 自定义交互逻辑区域 BEGIN" survey-ui.js
+grep -n "Business logic extension area BEGIN\|业务逻辑扩展区 BEGIN" survey-ui.js
+grep -n "LLM custom interaction area BEGIN\|LLM 自定义交互逻辑区域 BEGIN" survey-ui.js
 ```
 
 After locating line numbers, read only a bounded landing section; don't load the whole `survey-ui.js` at once. Use the local copies in [`references/survey-ui.js`](references/survey-ui.js), [`references/survey-bridge.js`](references/survey-bridge.js), and [`references/sortable.js`](references/sortable.js) for narrow source inspection. Do not repeatedly download or fully read these long dependencies.

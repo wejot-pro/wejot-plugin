@@ -22,6 +22,12 @@ import sys
 import uuid
 from dataclasses import dataclass
 from utils.checkbox_choices import checkbox_option_count, normalize_checkbox_choices
+from utils.standard_logic_markers import (
+    BUSINESS_LOGIC_BEGIN,
+    BUSINESS_LOGIC_END,
+    BUSINESS_LOGIC_LABEL_PAIRS,
+    count_business_logic_markers,
+)
 from survey_ui_i18n import (
     html_dict_for_locale,
     inject_survey_ui_i18n,
@@ -48,7 +54,7 @@ from utils.skill_paths import (
     resolve_work_dir,
 )
 
-# Backward-compatible constant for scripts importing this name.
+# Backward-compatible alias used by sibling scripts.
 SYSTEM_JSON_TEMPLATE_PATH = SYSTEM_QUESTION_DEFAULTS_PATH
 
 TYPE_TO_NUM = {
@@ -159,13 +165,15 @@ def validate_spec_structure(spec: Any, *, require_survey: bool) -> None:
         survey = spec.get("survey")
         if not isinstance(survey, dict):
             _raise_spec_error("The survey object is missing.")
-        survey_unknown = sorted(set(survey.keys()) - {"title", "description"})
+        survey_unknown = sorted(set(survey.keys()) - {"title", "description", "freeMode"})
         if survey_unknown:
             _raise_spec_error(f"The survey object has undefined fields: {survey_unknown}")
         if not str(survey.get("title", "")).strip():
             _raise_spec_error("survey.title cannot be empty.")
         if not isinstance(survey.get("description", ""), str):
             _raise_spec_error("survey.description must be a string.")
+        if "freeMode" in survey and not isinstance(survey["freeMode"], bool):
+            _raise_spec_error("survey.freeMode must be a boolean.")
     questions = spec.get("questions")
     if not isinstance(questions, list):
         _raise_spec_error("questions must be an array.")
@@ -509,11 +517,16 @@ def build_schema(
     questions: list[QuestionSpec],
     *,
     locale: str | None = None,
+    free_mode: bool | None = None,
 ) -> dict[str, Any]:
+    """Build the persisted survey schema, preserving locale and survey mode."""
+    if free_mode is None:
+        free_mode = bool(spec.get("survey", {}).get("freeMode", False))
     out = {
         "survey": {
             "title": spec["survey"]["title"],
             "description": spec["survey"]["description"],
+            "freeMode": free_mode,
         },
         "radioQuestions": [],
         "checkboxQuestions": [],
@@ -916,7 +929,7 @@ def build_question_html(
                         try {{
 {q.generic_script}
                         }} catch (e) {{
-                            console.error('自定义题型脚本执行错误:', questionId, e);
+                            console.error('Custom question script execution error:', questionId, e);
                         }}
                     }})();
                 </script>
@@ -1078,24 +1091,24 @@ def _marked_line_region(text: str, begin_marker: str, end_marker: str) -> tuple[
     return begin, end
 
 
+def _marked_business_line_region(text: str) -> tuple[int, int] | None:
+    for begin, end in BUSINESS_LOGIC_LABEL_PAIRS:
+        region = _marked_line_region(text, begin, end)
+        if region is not None:
+            return region
+    return None
+
+
 def _restore_missing_standard_runtime(content: str) -> str:
     """Refresh the shared Runtime while preserving the editable business region."""
-    business_region = _marked_line_region(
-        content,
-        "业务逻辑扩展区 BEGIN",
-        "业务逻辑扩展区 END",
-    )
+    business_region = _marked_business_line_region(content)
     if business_region is None:
         return content
     if not SYSTEM_SURVEY_UI_JS_PATH.is_file():
         raise FileNotFoundError(f"The system survey-ui.js template does not exist: {SYSTEM_SURVEY_UI_JS_PATH}")
 
     template = SYSTEM_SURVEY_UI_JS_PATH.read_text(encoding="utf-8")
-    template_business_region = _marked_line_region(
-        template,
-        "业务逻辑扩展区 BEGIN",
-        "业务逻辑扩展区 END",
-    )
+    template_business_region = _marked_business_line_region(template)
     if template_business_region is None:
         raise ValueError("The system survey-ui.js template is missing the business-logic extension area")
 
@@ -1119,7 +1132,7 @@ def _inject_constants_into_survey_ui_js(
     - 接受已经生成好的 constants 字符串（而非原始 questions），方便 append_questions_to_survey.py
       等外部脚本直接调用，无需再引入 generate_option_value_constants 的依赖。
     - 通过固定 marker 识别旧常量区，实现幂等注入（多次执行不会重复追加）。
-    - locale 仅在新生成（或调用方显式传入）时注入 SURVEY_UI_I18N 文案；None 表示保留文件现有语种，
+    - locale 显式传入时更新业务扩展区的语言配置；None 表示保留现有配置或使用基座中文默认值，
       避免 append_questions_to_survey.py 追加题目时把已本地化的问卷重置回默认语种。
     """
     js_path = output_dir / "survey-ui.js"
@@ -1127,8 +1140,7 @@ def _inject_constants_into_survey_ui_js(
 
     if js_path.is_file():
         existing = js_path.read_text(encoding="utf-8")
-        begin_count = existing.count("// ==================== 业务逻辑扩展区 BEGIN ====================")
-        end_count = existing.count("// ==================== 业务逻辑扩展区 END ====================")
+        begin_count, end_count = count_business_logic_markers(existing)
         if begin_count > 1 or end_count > 1:
             raise ValueError(
                 "survey-ui.js contains duplicate business-logic extension area markers; "
@@ -1160,11 +1172,11 @@ def _inject_constants_into_survey_ui_js(
             content = constants
 
     # 确保业务逻辑扩展区占位符存在（兼容旧对话：模板未更新时自动追加）
-    if "// ==================== 业务逻辑扩展区 BEGIN ====================" not in content:
+    if count_business_logic_markers(content)[0] == 0:
         content = (
             content.rstrip()
             + "\n\n// ===== read-only base ends (SURVEY_UI_INFRA_END) — below is the LLM-editable area =====\n\n"
-            + "// ==================== 业务逻辑扩展区 BEGIN ====================\n"
+            + BUSINESS_LOGIC_BEGIN + "\n"
             + "// Mandatory rule: code may only be written between the BEGIN and END markers; inserting anything outside this area is forbidden.\n"
             + "// This area registers business logic with window.SurveyRuntime.registerUserLogic(); the base runs it automatically after initialization.\n"
             + "// Constants: Qn_UUID / Qn_OPT_n / resolveUuidByIndex are injected at the file top; use them directly; duplicate declarations are strictly forbidden.\n"
@@ -1180,7 +1192,7 @@ def _inject_constants_into_survey_ui_js(
             + "// Same-device breakpoint resume: the base disables it by default (localStorage stores answers + breakpoint page). Set true to enable. Same device only, not cross-device.\n"
             + "\n"
             + "// Same-device breakpoint resume switch (false = off). After restore, must land on the breakpoint page, not restart from the top.\n"
-            + "const SURVEY_LOCAL_DRAFT_DEFAULT = true\n"
+            + "const SURVEY_LOCAL_DRAFT_DEFAULT = false\n"
             + "window.SURVEY_LOCAL_DRAFT_DEFAULT = SURVEY_LOCAL_DRAFT_DEFAULT\n"
             + "\n"
             + "window.SurveyRuntime.registerUserLogic(function() {\n"
@@ -1189,7 +1201,7 @@ def _inject_constants_into_survey_ui_js(
             + "  // [write business-logic code below this line]\n"
             + "\n"
             + "})\n"
-            + "// ==================== 业务逻辑扩展区 END ====================\n"
+            + BUSINESS_LOGIC_END + "\n"
         )
 
     if locale is not None:
@@ -1254,7 +1266,7 @@ def _ensure_survey_ui_resources(html: str) -> str:
     # survey-bridge.js（head 内，问卷数据层）
     if not re.search(r'survey-bridge(?:-[^"\']+)?\.js', html, re.IGNORECASE):
         if '</head>' in html:
-            html = html.replace('</head>', '    <!-- survey-bridge.js（问卷数据层）（一般情况下不需读取及修改） -->\n    <script src="https://wejot-pro.oss-cn-shenzhen.aliyuncs.com/jscript/_agent_uploads/survey-bridge-20260823-1.js"></script>\n</head>')
+            html = html.replace('</head>', '    <!-- survey-bridge.js（问卷数据层）（一般情况下不需读取及修改） -->\n    <script src="https://wejot-pro.oss-cn-shenzhen.aliyuncs.com/jscript/_agent_uploads/survey-bridge-20261215-1.js"></script>\n</head>')
 
     # Sortable.js（head 内，拖拽组件）
     if not re.search(r'sortablejs', html, re.IGNORECASE):
@@ -1373,7 +1385,7 @@ def main() -> None:
         )
     tmpl_json = load_system_json_template()
     questions = parse_questions(spec, locale=args.locale)
-    out_json = build_schema(spec, tmpl_json, questions, locale=args.locale)
+    out_json = build_schema(spec, tmpl_json, questions, locale=args.locale, free_mode=False)
 
     if output_html_path.is_file():
         base_html = output_html_path.read_text(encoding="utf-8")

@@ -1,4 +1,4 @@
-/* ===== 默认脚手架样式（自动预置常见布局，帮你少踩坑；一般直接用——确有定制需求可在下方自定义区覆盖，或直接改这里）BEGIN ===== */
+/* ===== Default scaffold styles (common layouts included; use as-is, override in the custom area below, or edit here when needed) BEGIN ===== */
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body.free {
@@ -94,4 +94,4 @@ label[data-option] { display: flex; align-items: center; gap: 10px; }
   .eval-share, .eval-actionbar { flex-direction: row; justify-content: center; }
   .eval-share > *, .eval-actionbar > * { flex: 1 1 0; width: auto; min-width: 0; max-width: 240px; }
 }
-/* ===== 默认脚手架样式 END ===== */
+/* ===== Default scaffold styles END ===== */

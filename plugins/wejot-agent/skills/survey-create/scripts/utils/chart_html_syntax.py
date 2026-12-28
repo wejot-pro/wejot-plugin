@@ -15,21 +15,21 @@ def _paren_hint(raw_err: str) -> str:
     if "Unexpected token ')'" not in raw_err:
         return ""
     if "new Chart" in raw_err or "Chart(" in raw_err:
-        return "（提示：常见原因是 Chart 配置对象少写或多写了 `}`，请核对括号配对）"
-    return "（提示：请核对 `()` / `{}` 括号配对）"
+        return " (hint: a common cause is one too many or too few `}` in the Chart config object; check the bracket pairing)"
+    return " (hint: check the `()` / `{}` bracket pairing)"
 
 
 def question_context_label(q: Dict[str, Any], *, fallback_index: int | None = None) -> str:
     """题目报错定位标签：有 uuid 用 uuid，否则用 code；都没有再用下标兜底。"""
     uuid = str(q.get("uuid") or "").strip()
     if uuid:
-        return f"题目 {uuid}"
+        return f"Question {uuid}"
     code = str(q.get("code") or "").strip()
     if code:
-        return f"题目 code={code}"
+        return f"Question code={code}"
     if fallback_index is not None:
-        return f"题目(下标 {fallback_index})"
-    return "题目(未知标识)"
+        return f"Question (index {fallback_index})"
+    return "Question (unknown id)"
 
 
 def validate_chart_html_fragment(chart_html: str, *, context: str) -> List[str]:
@@ -37,16 +37,16 @@ def validate_chart_html_fragment(chart_html: str, *, context: str) -> List[str]:
     errors: List[str] = []
     text = str(chart_html or "")
     if not text.strip():
-        errors.append(f"{context}: chartHtml 不能为空")
+        errors.append(f"{context}: chartHtml must not be empty")
         return errors
 
     missing: List[str] = []
     if "chart-content" not in text:
-        missing.append("#chart-content（或字面量 chart-content）")
+        missing.append("#chart-content (or the literal chart-content)")
     if "renderChart" not in text:
         missing.append("window.renderChart")
     if missing:
-        errors.append(f"{context}: chartHtml 缺少 {' / '.join(missing)}")
+        errors.append(f"{context}: chartHtml is missing {' / '.join(missing)}")
         return errors
 
     js_errors, _node_skipped = check_html_script_bodies(text, label=context)

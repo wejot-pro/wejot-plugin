@@ -382,6 +382,12 @@ def main() -> None:
 
     # 加载已有产物
     existing_schema = load_json(json_path)
+    survey = existing_schema.setdefault("survey", {})
+    if not isinstance(survey, dict):
+        print("错误：schema.survey 必须是对象。", file=sys.stderr)
+        sys.exit(1)
+    # 标准模式追加时保留已有值，并为旧 schema 补齐默认值。
+    survey.setdefault("freeMode", False)
     _normalize_text_question_type(existing_schema)
     existing_html = html_path.read_text(encoding="utf-8")
 
@@ -462,7 +468,7 @@ def main() -> None:
     all_questions = schema_to_question_specs(merged_schema, locale=args.locale)
     constants = generate_option_value_constants(all_questions, locale=args.locale)
     _ensure_survey_ui_css(target_dir)
-    _inject_constants_into_survey_ui_js(target_dir, constants)
+    _inject_constants_into_survey_ui_js(target_dir, constants, locale=args.locale)
 
     # 写回产物
     json_path.write_text(json.dumps(merged_schema, ensure_ascii=False, indent=2), encoding="utf-8")

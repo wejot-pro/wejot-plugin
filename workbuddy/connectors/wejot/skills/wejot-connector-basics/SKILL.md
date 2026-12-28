@@ -23,4 +23,4 @@ Use this skill when WorkBuddy recommends or installs the WeJot Connector, shows 
 
 ## Voice interview preview
 
-After publishing a voice interview and opening its `editor_url` in WorkBuddy's built-in browser, remind the user that microphone access may be unavailable there. Also open that exact URL in an external browser if the host can; otherwise give the user the clickable URL and ask them to open it externally. Have the user run the interview preview there to check microphone and voice behavior; loading the editor page alone does not verify them.
+After publishing a voice interview, open its `editor_url` directly in WorkBuddy's built-in browser and remind the user that microphone access may be unavailable there. Also try to open that exact URL in an external browser for the microphone check; if the host cannot launch one, report that limitation instead of asking the user to open the URL themselves. Have the user run the interview preview there to check microphone and voice behavior; loading the editor page alone does not verify them.

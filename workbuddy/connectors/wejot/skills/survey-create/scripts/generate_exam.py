@@ -35,6 +35,8 @@ from utils import (
     scoring_by_uuid,
     submit_button_for_locale,
 )
+from utils.exam_scoring_config import load_json, prepare_question_rules
+
 from survey_ui_i18n import (
     html_dict_for_locale,
     load_locale_dict_file,
@@ -42,13 +44,30 @@ from survey_ui_i18n import (
 )
 
 _EXAM_PERSIST_JS = asset_inner_js("exam-persist.html")
-_EXAM_CSS_BEGIN = "/* ===== 考试脚手架 CSS（generate_exam.py 注入 BEGIN） ===== */"
-_EXAM_CSS_END = "/* ===== 考试脚手架 CSS（generate_exam.py 注入 END） ===== */"
-_EXAM_HTML_BEGIN = "<!-- ===== 考试脚手架（generate_exam.py 注入 BEGIN） ===== -->"
-_EXAM_HTML_END = "<!-- ===== 考试脚手架（generate_exam.py 注入 END） ===== -->"
-_EXAM_JS_BEGIN = "/* ===== 考试脚手架·逻辑（generate_exam.py 注入 BEGIN） ===== */"
-_EXAM_JS_END = "/* ===== 考试脚手架·逻辑（generate_exam.py 注入 END） ===== */"
-_INJECT_MARKER = "generate_exam.py 注入"
+_EXAM_CSS_BEGIN = "/* ===== Exam scaffold CSS (generate_exam.py injected BEGIN) ===== */"
+_EXAM_CSS_END = "/* ===== Exam scaffold CSS (generate_exam.py injected END) ===== */"
+_EXAM_HTML_BEGIN = "<!-- ===== Exam scaffold (generate_exam.py injected BEGIN) ===== -->"
+_EXAM_HTML_END = "<!-- ===== Exam scaffold (generate_exam.py injected END) ===== -->"
+_EXAM_JS_BEGIN = "/* ===== Exam scaffold logic (generate_exam.py injected BEGIN) ===== */"
+_EXAM_JS_END = "/* ===== Exam scaffold logic (generate_exam.py injected END) ===== */"
+_INJECT_MARKER = "generate_exam.py injected"
+_EXAM_CSS_MARKER_PAIRS = (
+    (_EXAM_CSS_BEGIN, _EXAM_CSS_END),
+    ("/* ===== 考试脚手架 CSS（generate_exam.py 注入 BEGIN） ===== */",
+     "/* ===== 考试脚手架 CSS（generate_exam.py 注入 END） ===== */"),
+)
+_EXAM_HTML_MARKER_PAIRS = (
+    (_EXAM_HTML_BEGIN, _EXAM_HTML_END),
+    ("<!-- ===== 考试脚手架（generate_exam.py 注入 BEGIN） ===== -->",
+     "<!-- ===== 考试脚手架（generate_exam.py 注入 END） ===== -->"),
+)
+_EXAM_JS_MARKER_PAIRS = (
+    (_EXAM_JS_BEGIN, _EXAM_JS_END),
+    ("/* ===== 考试脚手架·逻辑（generate_exam.py 注入 BEGIN） ===== */",
+     "/* ===== 考试脚手架·逻辑（generate_exam.py 注入 END） ===== */"),
+)
+# The older unfenced HTML format used this historical END when one was present.
+_EXAM_HTML_END_HISTORICAL = _EXAM_HTML_MARKER_PAIRS[1][1]
 _SURVEY_ROOT = '<div data-survey-role="survey" data-survey-mode="free">'
 _SURVEY_ROOT_PENDING = '<div data-survey-role="survey" data-survey-mode="free" class="exam-survey-pending">'
 # 兼容旧版注入注释（重跑时剥离）
@@ -66,29 +85,31 @@ def _check_exam_config(config: dict, questions: list, scorable_codes: list) -> l
         mapping = get_scoring_mapping(scoring_cfg)
         missing = [c for c in scorable_codes if c not in mapping]
         if missing:
-            warns.append(f"这些可计分题在 scoring.mapping 里没有映射，将不参与计分：{', '.join(missing)}")
+            warns.append(f"These scorable questions have no mapping in scoring.mapping and will not be scored: {', '.join(missing)}")
         for code in mapping:
             if code not in code_set:
-                warns.append(f"scoring.mapping 里 {code} 在题目中不存在（拼错？）")
+                warns.append(f'scoring.mapping references question {code}, which does not exist (check for typos)')
             else:
                 for opt, sc in (mapping.get(code) or {}).items():
                     if not isinstance(sc, (int, float)):
-                        warns.append(f"scoring.mapping[{code}][{opt}] 应是数字分值，当前是 {sc!r}")
+                        warns.append(f'scoring.mapping[{code}][{opt}] must be a numeric score; got {sc!r}')
+    elif model == "questionRules":
+        pass  # Validated before any assets are written.
     elif model == "rules":
         rules = scoring_cfg.get("rules") or []
         if not rules:
-            warns.append("model=rules 但没有 rules 列表")
+            warns.append('model=rules requires a nonempty rules list')
         has_default = any(r.get("when") == "default" for r in rules)
         if rules and not has_default:
-            warns.append("rules 建议包含 when: \"default\" 兜底规则")
+            warns.append('Include a fallback rule with when: "default" in rules')
         for rule in rules:
             when = rule.get("when")
             if when == "default":
                 continue
             if not isinstance(when, dict):
-                warns.append(f"rules 条目 when 应为对象或 \"default\"，当前：{when!r}")
+                warns.append(f'Rule when must be an object or "default"; got {when!r}')
     else:
-        warns.append(f"未知 scoring.model={model!r}，仅支持 sum / rules")
+        warns.append(f'Unknown scoring.model={model!r}; supported values: sum / rules / questionRules')
 
     fmt = (config.get("evalResult") or {}).get("format") or "score"
     if fmt == "grade" and not (config.get("grades") or []):
@@ -101,13 +122,14 @@ def _check_exam_config(config: dict, questions: list, scorable_codes: list) -> l
 
 def _strip_exam_html(html: str) -> str:
     """移除已注入的考试 HTML 脚手架（支持新版 fenced 与旧版注释块）。"""
-    while _EXAM_HTML_BEGIN in html and _EXAM_HTML_END in html:
-        html = replace_fenced_block(html, _EXAM_HTML_BEGIN, _EXAM_HTML_END, "")
+    for begin, end in _EXAM_HTML_MARKER_PAIRS:
+        while begin in html and end in html:
+            html = replace_fenced_block(html, begin, end, "")
     if _EXAM_HTML_BEGIN_LEGACY in html:
         start = html.index(_EXAM_HTML_BEGIN_LEGACY)
         tail = html[start:]
-        if _EXAM_HTML_END in tail:
-            end = start + tail.index(_EXAM_HTML_END) + len(_EXAM_HTML_END)
+        if _EXAM_HTML_END_HISTORICAL in tail:
+            end = start + tail.index(_EXAM_HTML_END_HISTORICAL) + len(_EXAM_HTML_END_HISTORICAL)
         else:
             end = start
             for needle in ('id="exam-next"', 'id="exam-thanks"', 'id="exam-intro"'):
@@ -124,8 +146,9 @@ def _strip_exam_html(html: str) -> str:
 
 def _strip_exam_js(content: str) -> str:
     """移除 survey-ui.js 中已注入的考试逻辑（含旧版无 fenced 块）。"""
-    while _EXAM_JS_BEGIN in content and _EXAM_JS_END in content:
-        content = replace_fenced_block(content, _EXAM_JS_BEGIN, _EXAM_JS_END, "")
+    for begin, end in _EXAM_JS_MARKER_PAIRS:
+        while begin in content and end in content:
+            content = replace_fenced_block(content, begin, end, "")
     legacy_head = "/* ===== 考试脚手架·逻辑（generate_exam.py 注入）"
     idx = content.find(legacy_head)
     if idx >= 0:
@@ -140,8 +163,9 @@ def _strip_exam_js(content: str) -> str:
 
 def _strip_exam_css(content: str) -> str:
     """移除 survey-ui.css 中已注入的考试样式（含旧版无 fenced 块）。"""
-    while _EXAM_CSS_BEGIN in content and _EXAM_CSS_END in content:
-        content = replace_fenced_block(content, _EXAM_CSS_BEGIN, _EXAM_CSS_END, "")
+    for begin, end in _EXAM_CSS_MARKER_PAIRS:
+        while begin in content and end in content:
+            content = replace_fenced_block(content, begin, end, "")
     legacy_head = "/* ===== 考试脚手架 CSS（generate_exam.py） ===== */"
     idx = content.find(legacy_head)
     if idx >= 0:
@@ -272,6 +296,10 @@ def _build_js(config: dict, code2uuid: dict, scorable_codes: list, *, intro_enab
         "evalResult": config.get("evalResult") or {"format": "score"},
         "maxScore": scoring_cfg.get("maxScore"),
     }
+    prepared = config.get("_preparedQuestionRules")
+    if prepared is not None:
+        cfg["questionRules"] = prepared["rules"]
+        cfg["maxScore"] = prepared["maxScore"]
     cfg_json = json.dumps(cfg, ensure_ascii=False)
     body = """
     (function () {
@@ -368,7 +396,15 @@ def _build_js(config: dict, code2uuid: dict, scorable_codes: list, *, intro_enab
         }
         return 0;
       }
+      __QUESTION_SCORING__
       function computeScore() {
+        if (EXAM.scoringModel === 'questionRules') {
+          Object.keys(EXAM.questionRules).forEach(function (u) {
+            var question = byUuid(u);
+            if (!question || !document.documentElement.contains(question)) throw new Error('Scored question missing from page: ' + EXAM.questionRules[u].code);
+          });
+          return scoreExamQuestions(EXAM.questionRules, state.answers).score;
+        }
         if (EXAM.scoringModel === 'rules') return computeRules();
         return computeSum();
       }
@@ -411,7 +447,9 @@ def _build_js(config: dict, code2uuid: dict, scorable_codes: list, *, intro_enab
           var vAll = WJFreeValidation.validateAll({ toast: true });
           if (!vAll.ok) return;
         }
-        var score = computeScore();
+        var score;
+        try { score = computeScore(); }
+        catch (e) { console.error(e); alert(e.message); return; }
         window.__WJ_EVAL_RESULT__ = formatEvalResult(score);
         if (EXAM.showResultToUser) {
           renderResult(score);
@@ -488,7 +526,11 @@ def _build_js(config: dict, code2uuid: dict, scorable_codes: list, *, intro_enab
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireIntro);
       else wireIntro();
     })();
-""".replace("__EXAM_CONFIG__", cfg_json)
+""".replace("__EXAM_CONFIG__", cfg_json).replace(
+        "__QUESTION_SCORING__",
+        (Path(__file__).parent / "assets" / "exam-question-scoring.js").read_text(encoding="utf-8")
+        if model == "questionRules" else "",
+    )
     return f"{_EXAM_JS_BEGIN}\n{body.rstrip()}\n{_EXAM_JS_END}\n"
 
 
@@ -500,9 +542,16 @@ def apply_exam(
     spec_path: Path | None = None,
     locale: str | None = None,
 ):
-    questions = parse_questions(html)
+    if (config.get("scoring") or {}).get("model") == "questionRules":
+        prepared = prepare_question_rules(config, html, html_dir)
+        config = dict(
+            config,
+            scoring=dict(config["scoring"], maxScore=prepared["maxScore"]),
+            _preparedQuestionRules=prepared,
+        )
+    questions = prepared["questions"] if config.get("_preparedQuestionRules") else parse_questions(html)
     if not questions:
-        raise ValueError("骨架里没找到 [data-question]，确认先跑了 generate_free_mode_skeleton.py")
+        raise ValueError('No [data-question] found in the skeleton; run generate_free_mode_skeleton.py first')
     code2uuid = {c: u for c, u, _ in questions}
     scorable_codes = resolve_scorable_codes(config, questions)
     display = config.get("display") or {}
@@ -567,15 +616,16 @@ def apply_exam(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="考试骨架生成器（跑在 free 骨架之后）")
+    ap = argparse.ArgumentParser(description='Exam skeleton generator (run after the free-mode skeleton generator)')
     ap.add_argument("--html", required=True)
     ap.add_argument("--config", required=True)
-    ap.add_argument("--spec", default=None, help="survey_spec.json 路径（默认 html 同目录下 survey_spec.json）")
-    ap.add_argument("--locale", default=None, help="问卷回答端 UI 文案语种（如 zh-CN / en-US / es-MX）")
+    ap.add_argument("--check-only", action="store_true", help="Validate questionRules config against generated JSON and HTML without changing files")
+    ap.add_argument("--spec", default=None, help='Path to survey_spec.json (defaults to survey_spec.json next to the HTML file)')
+    ap.add_argument("--locale", default=None, help='Respondent UI locale (e.g. zh-CN / en-US / es-MX)')
     ap.add_argument(
         "--i18n-dict",
         default=None,
-        help="额外语种字典 JSON（{locale: {key: value}}），用于主字典未覆盖的语种（如韩语 ko）；key 清单与示例见 references/i18n-dict.example.json",
+        help='Additional locale dictionary JSON ({locale: {key: value}}) for locales not built in (e.g. Korean ko); see references/i18n-dict.example.json for keys and examples',
     )
     args = ap.parse_args()
 
@@ -592,10 +642,23 @@ def main() -> int:
         print(f"❌ config does not exist: {cfg_path}")
         return 1
     try:
-        config = json.loads(cfg_path.read_text(encoding="utf-8"))
+        config = load_json(cfg_path)
+        if not isinstance(config, dict):
+            raise ValueError("exam_config.json must be an object")
     except Exception as e:
         print(f"❌ Failed to parse exam_config.json: {e}")
         return 1
+
+    if args.check_only:
+        try:
+            if (config.get("scoring") or {}).get("model") != "questionRules":
+                raise ValueError("--check-only requires scoring.model=questionRules")
+            prepared = prepare_question_rules(config, html_path.read_text(encoding="utf-8"), html_path.parent)
+        except Exception as e:
+            print(f"ERROR {e}. No output files were changed.")
+            return 1
+        print(f"Validated questionRules: {len(prepared['rules'])} scored questions; full score {prepared['maxScore']}. No files changed.")
+        return 0
 
     try:
         out, warns, intro_info, intro_enabled = apply_exam(
@@ -612,7 +675,7 @@ def main() -> int:
     html_path.write_text(out, encoding="utf-8")
     nq = len(parse_questions(out))
     layout = (config.get("display") or {}).get("layout") or "scroll"
-    intro_msg = "已注入考试起始页" if intro_enabled else "intro.enabled=false，跳过起始页"
+    intro_msg = "exam opening page injected" if intro_enabled else "intro.enabled=false; opening page skipped"
     print(f"✅ Exam scaffolding injected (layout={layout}, {nq} question(s), {intro_msg}). Persistence is handled by the EXAM_PERSIST suite automatically.")
     if intro_info:
         for msg in intro_info:

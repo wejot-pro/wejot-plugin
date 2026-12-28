@@ -14,13 +14,14 @@ from pathlib import Path
 from utils.checkbox_choices import normalize_checkbox_choices, validate_checkbox_option_labels
 from utils.chart_html_syntax import validate_schema_generic_chart_html
 from utils.matrix_scale_options import validate_matrix_scale_options
+from utils.html_structure import validate_html_structure
 from utils.node_js_check import check_js_file
 from utils.radio_choices import validate_radio_option_labels
 from utils.scale_options import validate_scale_option_points
-
+from utils.standard_logic_markers import count_business_logic_markers, find_business_logic_markers
+from utils.validation_i18n import validation_other_labels
 from utils.skill_paths import MINIMAL_SPEC_TEMPLATE_PATH, TEMPLATE_SURVEY_UI_CSS
 
-# Backward-compatible alias
 SYSTEM_SURVEY_UI_CSS_PATH = TEMPLATE_SURVEY_UI_CSS
 
 JSON_BUCKETS = {
@@ -54,7 +55,6 @@ HTML_TYPE_TO_JSON_TYPE = {
     "28": "MATRIX_SCALE",
     "39": "GENERIC",
 }
-
 # 题目根节点 class 须同时包含以下 token（顺序不限，允许额外类名如 active）
 _REQUIRED_QUESTION_ITEM_CLASSES = frozenset({"m2", "question-item", "answer-question-item"})
 
@@ -268,32 +268,32 @@ def _validate_generic(json_data: dict, html: str, html_qs: list[dict]) -> list[s
 
     for i, q in enumerate(generic_json, start=1):
         if not isinstance(q.get("answerKeys"), list) or not q.get("answerKeys"):
-            errors.append(f"genericQuestions[{i}] 缺少非空 answerKeys")
+            errors.append(f'genericQuestions[{i}] requires nonempty answerKeys')
 
     for uid in set(generic_uuids) | set(html_generic_uuids):
         region = _extract_question_region(html, uid, "39")
         if region is None:
-            errors.append(f"GENERIC question-item 缺失: {uid}")
+            errors.append(f'Missing GENERIC question-item: {uid}')
             continue
         if f'data-survey-role="generic-container"' not in region:
-            errors.append(f"GENERIC 缺少 data-survey-role=\"generic-container\": {uid}")
+            errors.append(f'GENERIC missing data-survey-role="generic-container": {uid}')
         if f'data-question-uuid="{uid}"' not in region:
-            errors.append(f"GENERIC 内层 data-question-uuid 不一致: {uid}")
+            errors.append(f'GENERIC inner data-question-uuid mismatch: {uid}')
         km = re.search(
             r'<script[^>]*data-answer-keys="([^"]+)"',
             region,
             flags=re.S,
         )
         if not km:
-            errors.append(f"GENERIC data-answer-keys 缺失: {uid}")
+            errors.append(f'GENERIC missing data-answer-keys: {uid}')
             continue
         html_keys = [x.strip() for x in km.group(1).split(",") if x.strip()]
         q_json = next((x for x in generic_json if x.get("uuid") == uid), None)
         if q_json is not None and html_keys != q_json.get("answerKeys", []):
-            errors.append(f"GENERIC answerKeys 不一致: {uid}")
+            errors.append(f'GENERIC answerKeys mismatch: {uid}')
 
     if len(generic_uuids) != len(html_generic_uuids):
-        errors.append(f"GENERIC 数量不一致: json={len(generic_uuids)} html={len(html_generic_uuids)}")
+        errors.append(f'GENERIC count mismatch: json={len(generic_uuids)} html={len(html_generic_uuids)}')
     return errors
 
 
@@ -384,10 +384,10 @@ def _validate_generic_html_quality(json_data: dict, html: str) -> tuple[list[str
         uid = str(question.get("uuid") or f"genericQuestions[{index}]")
         generic_html = question.get("genericHtml")
         if not isinstance(generic_html, str) or not generic_html.strip():
-            errors.append(f"{uid} genericHtml 为空")
+            errors.append(f'{uid} genericHtml is empty')
             continue
         if generic_html.strip() == _GENERIC_DEFAULT_HTML:
-            errors.append(f"{uid} genericHtml 仍是默认占位内容")
+            errors.append(f'{uid} genericHtml still contains the default placeholder')
             continue
 
         parser = _parse_generic_html_attributes(generic_html)
@@ -399,7 +399,7 @@ def _validate_generic_html_quality(json_data: dict, html: str) -> tuple[list[str
             )
             if is_identity_attr and _is_double_escaped_quoted_value(value):
                 errors.append(
-                    f"{uid} genericHtml 属性 {name} 双重转义（<{tag}> 的值 {value!r} 不会按预期匹配 DOM 选择器）"
+                    f'{uid} genericHtml attribute {name} is double-escaped (<{tag}> value {value!r} will not match DOM selectors as expected)'
                 )
 
         script = question.get("genericScript")
@@ -409,15 +409,17 @@ def _validate_generic_html_quality(json_data: dict, html: str) -> tuple[list[str
         for selector in _extract_simple_query_selectors(script):
             if not _simple_selector_present(region, selector):
                 warnings.append(
-                    f"{uid} genericScript 静态选择器 {selector!r} 在当前 HTML 中未找到目标；"
-                    "若由脚本动态创建元素可忽略"
+                    f'{uid} genericScript static selector {selector!r} has no target in the current HTML; ignore if the element is created dynamically'
                 )
     return errors, warnings
 
 
-def _validate_options_consistency(json_data: dict, html: str, html_qs: list[dict]) -> list[str]:
+def _validate_options_consistency(
+    json_data: dict, html: str, html_qs: list[dict], *, script_content: str = "",
+) -> list[str]:
     """校验 JSON schema 与 HTML 之间 RADIO/CHECKBOX 的选项数量及"其它"选项一致性。"""
     errors: list[str] = []
+    other_labels = validation_other_labels(html, script_content)
     for q in html_qs:
         uid = q["uuid"]
         t = q["html_type"]
@@ -449,14 +451,14 @@ def _validate_options_consistency(json_data: dict, html: str, html_qs: list[dict
         last_json_label = str(json_opts[-1].get("label", "")) if json_opts else ""
         has_json_other = int(json_q.get("otherEnabled", 0) or 0) == 1
 
-        if int(json_q.get("otherEnabled", 0) or 0) == 1 and last_json_label == "其它":
+        if has_json_other and last_json_label in other_labels:
             errors.append(
-                f"{uid} (type={t}) 已设置 otherEnabled=1，JSON options 中不应再包含'其它'普通选项"
+                f"{uid} (type={t}) has otherEnabled=1; JSON options must not also contain a regular Other option"
             )
             continue
-        if has_html_other and last_json_label == "其它" and not has_json_other:
+        if has_html_other and last_json_label in other_labels and not has_json_other:
             errors.append(
-                f"{uid} (type={t}) HTML 中有 data-option-other，JSON 必须设置 otherEnabled=1，不能只在 options 中添加'其它'"
+                f"{uid} (type={t}) HTML has data-option-other; JSON must set otherEnabled=1 instead of only adding a regular Other option to options"
             )
             continue
 
@@ -464,11 +466,11 @@ def _validate_options_consistency(json_data: dict, html: str, html_qs: list[dict
         if has_json_other != has_html_other:
             if has_json_other:
                 errors.append(
-                    f"{uid} (type={t}) JSON 中有'其它'选项，但 HTML 缺少 data-option-other"
+                    f"{uid} (type={t}) JSON has Other enabled, but HTML is missing data-option-other"
                 )
             else:
                 errors.append(
-                    f"{uid} (type={t}) HTML 中有 data-option-other，但 JSON 缺少 otherEnabled=1"
+                    f'{uid} (type={t}) HTML has data-option-other, but JSON is missing otherEnabled=1'
                 )
             continue
 
@@ -476,7 +478,7 @@ def _validate_options_consistency(json_data: dict, html: str, html_qs: list[dict
         expected_json_count = json_opt_count + (1 if has_json_other else 0)
         if expected_json_count != html_opts:
             errors.append(
-                f"{uid} (type={t}) 选项数量不一致: json={expected_json_count}, html={html_opts}"
+                f'{uid} (type={t}) option count mismatch: json={expected_json_count}, html={html_opts}'
             )
 
         # 校验 CHECKBOX 的 minChoices / maxChoices 一致性
@@ -492,11 +494,11 @@ def _validate_options_consistency(json_data: dict, html: str, html_qs: list[dict
             html_max = int(html_max_match.group(1)) if html_max_match else None
             if html_min is not None and html_min != json_min:
                 errors.append(
-                    f"{uid} (CHECKBOX) data-min-choices 不一致: json={json_min}, html={html_min}"
+                    f'{uid} (CHECKBOX) data-min-choices mismatch: json={json_min}, html={html_min}'
                 )
             if html_max is not None and html_max != json_max:
                 errors.append(
-                    f"{uid} (CHECKBOX) data-max-choices 不一致: json={json_max}, html={html_max}"
+                    f'{uid} (CHECKBOX) data-max-choices mismatch: json={json_max}, html={html_max}'
                 )
 
     return errors
@@ -551,25 +553,25 @@ def _validate_html_data_attrs(html: str, html_qs: list[dict]) -> list[str]:
                 if not re.sub(r'<[^>]*>', '', inner).strip():
                     missing += 1
             if missing > 0:
-                errors.append(f"{uid} (type={t}) 存在缺少可读文本内容的选项 ({missing}/{total} 缺失)")
+                errors.append(f'{uid} (type={t}) options lack readable text ({missing}/{total} missing)')
 
         if t == "9":
             if "data-min-choices=" not in region:
-                errors.append(f"{uid} (CHECKBOX) 缺少 data-min-choices")
+                errors.append(f'{uid} (CHECKBOX) missing data-min-choices')
             if "data-max-choices=" not in region:
-                errors.append(f"{uid} (CHECKBOX) 缺少 data-max-choices")
+                errors.append(f'{uid} (CHECKBOX) missing data-max-choices')
 
         if t == "10":
             scs = len(re.findall(r'<div[^>]*\bdata-option\b[^>]*\bdata-scale-value="[^"]*"[^>]*>', region))
             vals = len(re.findall(r'\bdata-scale-value="[^"]*"', region))
             if vals < scs:
-                errors.append(f"{uid} (SCALE) 存在缺少 data-scale-value 的选项 ({vals}/{scs})")
+                errors.append(f'{uid} (SCALE) options lack data-scale-value ({vals}/{scs})')
 
         if t in ("14", "15"):
             if "data-max-file-count=" not in region:
-                errors.append(f"{uid} (UPLOAD) 缺少 data-max-file-count")
+                errors.append(f'{uid} (UPLOAD) missing data-max-file-count')
             if "data-max-file-size=" not in region:
-                errors.append(f"{uid} (UPLOAD) 缺少 data-max-file-size")
+                errors.append(f'{uid} (UPLOAD) missing data-max-file-size')
 
         if t == "28":
             rows = len(re.findall(r'\bdata-survey-role="matrix-row"', region))
@@ -577,11 +579,11 @@ def _validate_html_data_attrs(html: str, html_qs: list[dict]) -> list[str]:
             # 或纯空白——空行标题会让后端 matrix_scale_row.title 插入 NULL，导致整卷入库 500。
             row_labels = len(re.findall(r'\bdata-matrix-row-label="[^"]*\S[^"]*"', region))
             if row_labels < rows:
-                errors.append(f"{uid} (MATRIX) 存在缺少/为空的 data-matrix-row-label 行 ({row_labels}/{rows})")
+                errors.append(f'{uid} (MATRIX) rows have missing/empty data-matrix-row-label ({row_labels}/{rows})')
             scs = len(re.findall(r'<div[^>]*\bdata-option\b[^>]*\bdata-scale-value="[^"]*"[^>]*>', region))
             vals = len(re.findall(r'\bdata-scale-value="[^"]*"', region))
             if vals < scs:
-                errors.append(f"{uid} (MATRIX) 存在缺少 data-scale-value 的列 ({vals}/{scs})")
+                errors.append(f'{uid} (MATRIX) columns lack data-scale-value ({vals}/{scs})')
 
     return errors
 
@@ -596,7 +598,7 @@ def _validate_dynamic_matrix_schema(json_data: dict) -> list[str]:
             if not isinstance(question, dict) or "dynamicRows" not in question:
                 continue
             uid = str(question.get("uuid") or f"{bucket}[{index}]")
-            errors.append(f"{uid} dynamicRows 只允许用于 MATRIX_SCALE")
+            errors.append(f'{uid} dynamicRows is only allowed for MATRIX_SCALE')
 
     for index, question in enumerate(
         json_data.get("matrixScaleQuestions", []) or [], start=1
@@ -606,11 +608,11 @@ def _validate_dynamic_matrix_schema(json_data: dict) -> list[str]:
         uid = str(question.get("uuid") or f"matrixScaleQuestions[{index}]")
         dynamic_rows = question.get("dynamicRows", False)
         if not isinstance(dynamic_rows, bool):
-            errors.append(f"{uid} dynamicRows 必须为 boolean")
+            errors.append(f'{uid} dynamicRows must be boolean')
             continue
         rows = question.get("rows")
         if not isinstance(rows, list) or not rows:
-            errors.append(f"{uid} MATRIX_SCALE 必须声明非空 rows catalog")
+            errors.append(f'{uid} MATRIX_SCALE requires a nonempty rows catalog')
             continue
         titles = [
             str((row or {}).get("rowTitle", (row or {}).get("title", ""))).strip()
@@ -618,9 +620,9 @@ def _validate_dynamic_matrix_schema(json_data: dict) -> list[str]:
             if isinstance(row, dict)
         ]
         if len(titles) != len(rows) or any(not title for title in titles):
-            errors.append(f"{uid} rows catalog 存在空或非法 rowTitle")
+            errors.append(f'{uid} rows catalog contains an empty or invalid rowTitle')
         elif len(set(titles)) != len(titles):
-            errors.append(f"{uid} rows catalog 的 rowTitle 必须唯一")
+            errors.append(f'{uid} rows catalog rowTitle values must be unique')
     return errors
 
 
@@ -628,35 +630,34 @@ def _validate_survey_ui_js(js_path: Path) -> list[str]:
     """校验 survey-ui.js 语法与逻辑规范。若文件不存在（完全自定义问卷可不使用基座），跳过校验。"""
     errors: list[str] = []
     if not js_path.exists():
-        print("[INFO] survey-ui.js 不存在，跳过 JS 基座校验（完全自定义问卷可不使用基座）")
+        print('[INFO] survey-ui.js does not exist; skipping JS base validation (fully custom surveys may omit the base)')
         return errors
 
     content = js_path.read_text(encoding="utf-8")
     if not content.strip():
-        print("[INFO] survey-ui.js 为空，跳过 JS 基座校验")
+        print('[INFO] survey-ui.js is empty; skipping JS base validation')
         return errors
 
     # 1. 语法检查（调用 node --check）
     syntax_errors, _node_skipped = check_js_file(
         js_path,
         skip_message=(
-            "[SKIP] node 未安装，已跳过 survey-ui.js 的 node --check。"
-            "请自行复核 JS 语法（注释边界完整、无裸露中文/残缺 /* */、括号与 IIFE 配对）；"
-            f"有 node 时优先: node --check {js_path}"
+            f'[SKIP] node is not installed; skipping node --check for survey-ui.js. Manually verify JS syntax (complete comment boundaries, no bare prose or incomplete /* */, matched brackets and IIFEs); when node is available, prefer: node --check {js_path}'
         ),
     )
     errors.extend(syntax_errors)
 
     # 2. 检测基座模式 or 自由模式
-    begin_matches = re.findall(r"// ==================== 业务逻辑扩展区 BEGIN ====================", content)
-    end_matches = re.findall(r"// ==================== 业务逻辑扩展区 END ====================", content)
-    if len(begin_matches) > 1:
-        errors.append(f"survey-ui.js 含 {len(begin_matches)} 个业务逻辑扩展区 BEGIN；必须保留唯一可编辑区")
-    if len(end_matches) > 1:
-        errors.append(f"survey-ui.js 含 {len(end_matches)} 个业务逻辑扩展区 END；必须保留唯一可编辑区")
-    begin_m = re.search(r"// ==================== 业务逻辑扩展区 BEGIN ====================", content)
-    end_m = re.search(r"// ==================== 业务逻辑扩展区 END ====================", content)
-    has_base_markers = bool(begin_m and end_m)
+    begin_count, end_count = count_business_logic_markers(content)
+    if begin_count > 1:
+        errors.append(f'survey-ui.js contains {begin_count} business extension BEGIN markers (Business logic extension area BEGIN); exactly one editable region is required')
+    if end_count > 1:
+        errors.append(f'survey-ui.js contains {end_count} business extension END markers (Business logic extension area END); exactly one editable region is required')
+    markers = find_business_logic_markers(content)
+    if begin_count and end_count and markers is None:
+        errors.append('Business extension BEGIN/END markers must use the same format')
+    has_base_markers = markers is not None
+    begin_m, end_m = markers if markers is not None else (None, None)
     has_data_bridge_ref = bool(re.search(r"SurveyDataBridge|saveAnswerLocal|surveyAnswerChanged", content))
 
     if has_base_markers:
@@ -665,25 +666,30 @@ def _validate_survey_ui_js(js_path: Path) -> list[str]:
         has_runtime_export = bool(re.search(r"\bwindow\.SurveyRuntime\s*=\s*\{", content))
         if not (has_infra_begin and has_infra_end and has_runtime_export):
             errors.append(
-                "survey-ui.js 含标准业务逻辑扩展区，但 Runtime 基座不完整；"
-                "请从系统模板恢复 SURVEY_UI_INFRA_BEGIN/END 及 window.SurveyRuntime 导出，"
-                "业务代码仅保留在 BEGIN/END 扩展区内"
+                'survey-ui.js contains the standard business extension region, but the Runtime base is incomplete; restore SURVEY_UI_INFRA_BEGIN/END and the window.SurveyRuntime export from the system template, keeping business code only inside the BEGIN/END extension region'
             )
 
         # 标准基座模式：检查扩展区规范
         extension_code = content[begin_m.end():end_m.start()]
+        config_begin = "/*__SURVEY_UI_CONFIG_BEGIN__*/"
+        config_end = "/*__SURVEY_UI_CONFIG_END__*/"
+        if config_begin in content or config_end in content:
+            if content.count(config_begin) != 1 or content.count(config_end) != 1:
+                errors.append('Survey language configuration requires exactly one complete CONFIG_BEGIN/END block')
+            elif not begin_m.end() <= content.index(config_begin) < content.index(config_end) < end_m.start():
+                errors.append('Survey language configuration must be inside the business extension region, not the read-only base')
         # 去掉注释和空白，检查是否为空
         clean = re.sub(r"//.*", "", extension_code)
         clean = re.sub(r"/\*[\s\S]*?\*/", "", clean)
         clean = re.sub(r"\s+", "", clean)
         if "registerUserLogic" not in clean:
-            print("[INFO] 业务逻辑扩展区为空：未检测到 registerUserLogic。若问卷确实不需要显隐/跳转/分支逻辑，可忽略。")
+            print('[INFO] Business extension region is empty: no registerUserLogic found. Ignore if the survey needs no show/hide, jump, or branching logic.')
 
         # 禁止模式检测（只在业务逻辑扩展区内检测，避免基座代码误报）
         forbidden_patterns = [
-            (r"\.questionIndex", "禁止使用 e.detail.questionIndex，事件 detail 只提供 questionUuid/questionType/value/rawValue"),
-            (r"getAnswerByIndex\s*\(", "禁止使用 getAnswerByIndex，请用 resolveUuidByIndex + getAnswer"),
-            (r"document\.currentScript", "禁止在 survey-ui.js 中使用 document.currentScript"),
+            (r"\.questionIndex", 'Do not use e.detail.questionIndex; event detail only provides questionUuid/questionType/value/rawValue'),
+            (r"getAnswerByIndex\s*\(", 'Do not use getAnswerByIndex; use resolveUuidByIndex + getAnswer'),
+            (r"document\.currentScript", 'Do not use document.currentScript in survey-ui.js'),
         ]
         for pattern, msg in forbidden_patterns:
             if re.search(pattern, extension_code):
@@ -691,13 +697,13 @@ def _validate_survey_ui_js(js_path: Path) -> list[str]:
 
         # 检测 DOMContentLoaded 监听（只在业务逻辑扩展区内检测）
         if re.search(r"addEventListener\s*\(\s*['\"]DOMContentLoaded['\"]", extension_code):
-            errors.append("禁止在 survey-ui.js 中监听 DOMContentLoaded，基座会自动执行业务逻辑")
+            errors.append('Do not listen for DOMContentLoaded in survey-ui.js; the base executes business logic automatically')
 
     else:
         # 自由模式：无基座标记，豁免 BEGIN/END 和 DOMContentLoaded 检查
         # 但需确认 LLM 至少意识到数据层存在（引用 SurveyDataBridge / saveAnswerLocal / surveyAnswerChanged）
         if not has_data_bridge_ref:
-            errors.append("survey-ui.js 未检测到基座标记，且未引用 SurveyDataBridge / saveAnswerLocal / surveyAnswerChanged。自由模式下请确保数据提交链路正常（如调用 SurveyDataBridge.submit() 或保持 bridge.js 自动绑定兼容）。")
+            errors.append('survey-ui.js has no base markers and does not reference SurveyDataBridge / saveAnswerLocal / surveyAnswerChanged. Ensure the free-mode submission chain works (e.g. call SurveyDataBridge.submit() or preserve bridge.js auto-binding compatibility).')
         extension_code = content
 
     return errors
@@ -713,9 +719,9 @@ def _validate_generic_script(html: str) -> list[str]:
         inner = re.sub(r"^\s*try\s*\{", "", script)
         inner = re.sub(r"\}\s*catch\s*\([^)]*\)\s*\{[^}]*\}\s*$", "", inner, flags=re.S)
         if re.search(r"addEventListener\s*\(\s*['\"]surveyAnswerChanged['\"]", inner):
-            errors.append("GENERIC genericScript 禁止监听 surveyAnswerChanged，问卷级显隐/分支逻辑必须写在 survey-ui.js 扩展区")
+            errors.append('GENERIC genericScript must not listen for surveyAnswerChanged; write survey-level show/hide and branching logic in the survey-ui.js extension region')
         if re.search(r"getAnswerByIndex\s*\(", inner):
-            errors.append("GENERIC genericScript 禁止使用 getAnswerByIndex")
+            errors.append('GENERIC genericScript must not use getAnswerByIndex')
         if re.search(
             r"\bdocument\s*\.\s*querySelector(?:All)?\s*\(\s*(['\"]).*?"
             r"(?:data-question(?:-uuid)?|data-code).*?\1",
@@ -723,9 +729,7 @@ def _validate_generic_script(html: str) -> list[str]:
             flags=re.S,
         ):
             errors.append(
-                "GENERIC genericScript 禁止读取其它题 DOM；只能查询本题 wrapper 内部。"
-                "跨题候选必须由 survey-ui.js 通过 getSelectedQuestionItems -> "
-                "setQuestionItems(..., { slot: 'genericItems' }) 注入"
+                "GENERIC genericScript must not read other questions' DOM; only query inside its own wrapper. Inject cross-question candidates from survey-ui.js through getSelectedQuestionItems -> setQuestionItems(..., { slot: 'genericItems' })"
             )
         listens_for_dynamic_items = re.search(
             r"addEventListener\s*\(\s*['\"]survey:question-items['\"]",
@@ -743,8 +747,7 @@ def _validate_generic_script(html: str) -> list[str]:
             and not maps_value_to_item_key
         ):
             errors.append(
-                "GENERIC 动态题项必须把候选 item.value 映射为 typed answer 的 "
-                "itemKey；detail.items 不能直接当作答案项使用"
+                'GENERIC dynamic items must map candidate item.value to typed-answer itemKey; detail.items cannot be used directly as answer items'
             )
     return errors
 
@@ -785,8 +788,7 @@ def _validate_dom_page_placement(html: str, html_qs: list[dict]) -> list[str]:
             new_page = int(page_break_val)
             if current_dom_page is not None and new_page <= current_dom_page:
                 errors.append(
-                    f"页面分隔符顺序异常: data-page-break=\"{new_page}\" 出现在页面 {current_dom_page} 之后，"
-                    "页面编号必须严格递增"
+                    f'Page separator order is invalid: data-page-break="{new_page}" appears after page {current_dom_page}; page numbers must strictly increase'
                 )
             current_dom_page = new_page
             seen_pages.append(new_page)
@@ -794,13 +796,11 @@ def _validate_dom_page_placement(html: str, html_qs: list[dict]) -> list[str]:
             q_page = int(q_page_val)
             if current_dom_page is None:
                 errors.append(
-                    f"{q_uuid} 出现在任何页面分隔符之前（data-page-break），"
-                    "每个题目必须位于某个页面分隔符之后"
+                    f'{q_uuid} appears before any page separator (data-page-break); each question must follow a page separator'
                 )
             elif q_page != current_dom_page:
                 errors.append(
-                    f"{q_uuid} 的 data-page=\"{q_page}\" 与 DOM 实际所在页面 {current_dom_page} 不一致，"
-                    "请调整 questions 数组顺序使同一页的题目连续排列"
+                    f'{q_uuid} data-page="{q_page}" differs from its actual DOM page {current_dom_page}; reorder the questions array so questions on the same page are contiguous'
                 )
 
     return errors
@@ -808,23 +808,15 @@ def _validate_dom_page_placement(html: str, html_qs: list[dict]) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dir", default=None, help="问卷产物目录，默认从当前目录查找")
+    parser.add_argument("--dir", default=None, help='Survey artifact directory; defaults to the current directory')
     parser.add_argument(
         "--keep-spec",
         action="store_true",
-        help="校验通过后保留工作目录下的 *spec.json 草稿（调试用）",
+        help='Keep *spec.json drafts in the working directory after successful validation (for debugging)',
     )
     args = parser.parse_args()
 
-    if args.dir:
-        work_dir = Path(args.dir)
-    else:
-        work_dir = Path.cwd()
-        if not (work_dir / "question_schema_generate.json").exists():
-            print(
-                "[WARN] 未找到 question_schema_generate.json；请用 --dir 指定问卷工作区",
-                file=sys.stderr,
-            )
+    work_dir = Path(args.dir) if args.dir else Path.cwd()
 
     json_path = work_dir / "question_schema_generate.json"
     html_path = work_dir / "survey-unified-generate.html"
@@ -836,12 +828,26 @@ def main() -> int:
 
     failed = False
 
+    structure_errors, structure_warnings = validate_html_structure(html)
+    _print("HTML structure", not structure_errors,
+           f"errors={len(structure_errors)}, warnings={len(structure_warnings)}")
+    for error in structure_errors:
+        print(f"  - {error}")
+    for warning in structure_warnings:
+        print(f"  [WARN] {warning}")
+    failed |= bool(structure_errors)
+
+    survey = json_data.get("survey")
+    ok_free_mode = isinstance(survey, dict) and survey.get("freeMode") is False
+    _print("Standard-mode flag", ok_free_mode, "survey.freeMode=false")
+    failed |= not ok_free_mode
+
     ok_total = len(json_qs) == len(html_qs)
-    _print("题目总数", ok_total, f"json={len(json_qs)}, html={len(html_qs)}")
+    _print('Total questions', ok_total, f"json={len(json_qs)}, html={len(html_qs)}")
     failed |= not ok_total
     if len(json_qs) == 0 and len(html_qs) == 0:
-        print("[WARN] 题目数量为 0：当前产物仅包含问卷标题/描述，无题目内容。")
-        print(f"[WARN] 若这并非预期，请按示例 spec 修正后重试：{MINIMAL_SPEC_TEMPLATE_PATH}")
+        print('[WARN] Question count is 0: artifacts contain only the survey title/description, with no questions.')
+        print(f'[WARN] If this is unexpected, correct the spec using this example and retry: {MINIMAL_SPEC_TEMPLATE_PATH}')
 
     json_uuids = [q["uuid"] for q in json_qs if q["uuid"]]
     html_uuids = [q["uuid"] for q in html_qs if q["uuid"]]
@@ -850,14 +856,14 @@ def main() -> int:
     only_j = sorted(set(json_uuids) - set(html_uuids))
     only_h = sorted(set(html_uuids) - set(json_uuids))
     ok_uuid = not jdup and not hdup and not only_j and not only_h
-    _print("UUID 数量与集合", ok_uuid, f"json_dup={len(jdup)}, html_dup={len(hdup)}, only_json={len(only_j)}, only_html={len(only_h)}")
+    _print('UUID count and set', ok_uuid, f"json_dup={len(jdup)}, html_dup={len(hdup)}, only_json={len(only_j)}, only_html={len(only_h)}")
     failed |= not ok_uuid
 
     json_bucket = Counter([q["bucket_type"] for q in json_qs])
     html_bucket = Counter([HTML_TYPE_TO_JSON_TYPE.get(q["html_type"], "UNKNOWN") for q in html_qs])
     mismatch = [t for t in set(json_bucket) | set(html_bucket) if json_bucket.get(t, 0) != html_bucket.get(t, 0)]
     ok_bucket = len(mismatch) == 0
-    _print("按题型分桶数量", ok_bucket, f"json={dict(json_bucket)}, html={dict(html_bucket)}")
+    _print('Counts by question type', ok_bucket, f"json={dict(json_bucket)}, html={dict(html_bucket)}")
     failed |= not ok_bucket
 
     json_by_uuid = {q["uuid"]: q["json_type"] for q in json_qs if q["uuid"]}
@@ -868,12 +874,12 @@ def main() -> int:
         if html_by_uuid[uid] not in expected:
             mapping_errors.append(uid)
     ok_map = len(mapping_errors) == 0
-    _print("type 映射一致性", ok_map, f"errors={len(mapping_errors)}")
+    _print('Type mapping consistency', ok_map, f"errors={len(mapping_errors)}")
     failed |= not ok_map
 
     generic_errors = _validate_generic(json_data, html, html_qs)
     ok_generic = len(generic_errors) == 0
-    _print("GENERIC 结构与字段", ok_generic, f"errors={len(generic_errors)}")
+    _print('GENERIC structure and fields', ok_generic, f"errors={len(generic_errors)}")
     if generic_errors:
         for e in generic_errors[:10]:
             print(f"  - {e}")
@@ -882,7 +888,7 @@ def main() -> int:
     dynamic_matrix_errors = _validate_dynamic_matrix_schema(json_data)
     ok_dynamic_matrix = len(dynamic_matrix_errors) == 0
     _print(
-        "动态矩阵 schema catalog",
+        'Dynamic matrix schema catalog',
         ok_dynamic_matrix,
         f"errors={len(dynamic_matrix_errors)}",
     )
@@ -894,7 +900,7 @@ def main() -> int:
     generic_html_errors, generic_html_warnings = _validate_generic_html_quality(json_data, html)
     ok_generic_html = len(generic_html_errors) == 0
     _print(
-        "GENERIC genericHtml 基础可用性",
+        'GENERIC genericHtml basic usability',
         ok_generic_html,
         f"errors={len(generic_html_errors)}, warnings={len(generic_html_warnings)}",
     )
@@ -908,7 +914,7 @@ def main() -> int:
 
     chart_html_errors = validate_schema_generic_chart_html(json_data)
     ok_chart_html = len(chart_html_errors) == 0
-    _print("GENERIC chartHtml JS 语法", ok_chart_html, f"errors={len(chart_html_errors)}")
+    _print('GENERIC chartHtml JS syntax', ok_chart_html, f"errors={len(chart_html_errors)}")
     if chart_html_errors:
         for e in chart_html_errors[:10]:
             print(f"  - {e}")
@@ -916,15 +922,19 @@ def main() -> int:
 
     data_attr_errors = _validate_html_data_attrs(html, html_qs)
     ok_data_attrs = len(data_attr_errors) == 0
-    _print("HTML data-* 属性完整性", ok_data_attrs, f"errors={len(data_attr_errors)}")
+    _print('HTML data-* attribute completeness', ok_data_attrs, f"errors={len(data_attr_errors)}")
     if data_attr_errors:
         for e in data_attr_errors[:10]:
             print(f"  - {e}")
     failed |= not ok_data_attrs
 
-    option_consistency_errors = _validate_options_consistency(json_data, html, html_qs)
+    option_ui_js_path = work_dir / "survey-ui.js"
+    option_script_content = option_ui_js_path.read_text(encoding="utf-8") if option_ui_js_path.is_file() else ""
+    option_consistency_errors = _validate_options_consistency(
+        json_data, html, html_qs, script_content=option_script_content,
+    )
     ok_options = len(option_consistency_errors) == 0
-    _print("RADIO/CHECKBOX 选项数量一致性", ok_options, f"errors={len(option_consistency_errors)}")
+    _print('RADIO/CHECKBOX option count consistency', ok_options, f"errors={len(option_consistency_errors)}")
     if option_consistency_errors:
         for e in option_consistency_errors[:10]:
             print(f"  - {e}")
@@ -932,7 +942,7 @@ def main() -> int:
 
     option_content_errors = _validate_option_content_consistency(json_data, html, html_qs)
     ok_option_content = len(option_content_errors) == 0
-    _print("HTML JSON 的选项文案一致性(必须全部修正，否则将导致答案收集失败)：", ok_option_content, f"errors={len(option_content_errors)}")
+    _print('HTML/JSON option text consistency (fix all mismatches to prevent answer collection failures):', ok_option_content, f"errors={len(option_content_errors)}")
     if option_content_errors:
         for e in option_content_errors[:10]:
             print(f"  - {e}")
@@ -941,11 +951,10 @@ def main() -> int:
     # survey-ui.css：标准模式入库依赖外链样式文件，缺失时须提示 Agent 手动从模板拷贝
     ui_css_path = work_dir / "survey-ui.css"
     ok_css = ui_css_path.is_file()
-    _print("survey-ui.css 存在性", ok_css, f"path={ui_css_path}")
+    _print('survey-ui.css presence', ok_css, f"path={ui_css_path}")
     if not ok_css:
         print(
-            "  - survey-ui.css 不存在。请手动从模板复制到当前问卷工作目录后重试校验：\n"
-            f"    cp {SYSTEM_SURVEY_UI_CSS_PATH} {ui_css_path}"
+            f'  - survey-ui.css does not exist. Copy it manually from the template into the current survey directory, then retry validation:\n    cp {SYSTEM_SURVEY_UI_CSS_PATH} {ui_css_path}'
         )
     failed |= not ok_css
 
@@ -954,9 +963,9 @@ def main() -> int:
     ui_errors = _validate_survey_ui_js(ui_js_path)
     ok_ui = len(ui_errors) == 0
     if ui_js_path.exists():
-        _print("survey-ui.js 语法与规范", ok_ui, f"errors={len(ui_errors)}")
+        _print('survey-ui.js syntax and conventions', ok_ui, f"errors={len(ui_errors)}")
     else:
-        print(f"[SKIP] survey-ui.js 语法与规范: 文件不存在（完全自定义问卷可不使用基座）")
+        print(f'[SKIP] survey-ui.js syntax and conventions: file does not exist (fully custom surveys may omit the base)')
     if ui_errors:
         for e in ui_errors[:10]:
             print(f"  - {e}")
@@ -965,7 +974,7 @@ def main() -> int:
     # genericScript 禁止模式校验
     generic_script_errors = _validate_generic_script(html)
     ok_generic_script = len(generic_script_errors) == 0
-    _print("GENERIC genericScript 规范", ok_generic_script, f"errors={len(generic_script_errors)}")
+    _print('GENERIC genericScript conventions', ok_generic_script, f"errors={len(generic_script_errors)}")
     if generic_script_errors:
         for e in generic_script_errors[:10]:
             print(f"  - {e}")
@@ -974,13 +983,13 @@ def main() -> int:
     # DOM 页面放置一致性校验（data-page 与 .pb[data-page-break] 段是否匹配）
     dom_page_errors = _validate_dom_page_placement(html, html_qs)
     ok_dom_page = len(dom_page_errors) == 0
-    _print("DOM 页面放置一致性", ok_dom_page, f"errors={len(dom_page_errors)}")
+    _print('DOM page placement consistency', ok_dom_page, f"errors={len(dom_page_errors)}")
     if dom_page_errors:
         for e in dom_page_errors[:10]:
             print(f"  - {e}")
     failed |= not ok_dom_page
 
-    print("\n校验结论:", "失败" if failed else "通过")
+    print("\nValidation result:", "FAIL" if failed else "PASS")
     if failed:
         return 1
 
@@ -991,7 +1000,7 @@ def main() -> int:
                 path.unlink()
                 removed.append(path.resolve())
         if removed:
-            print(f"已清理 spec 草稿 ({len(removed)} 个):")
+            print(f'Cleaned up spec drafts ({len(removed)} files):')
             for p in removed:
                 print(f"  - {p}")
     return 0

@@ -49,4 +49,10 @@ The included profile_data.py and apply_cleaning.py scripts are optional determin
    - Return a cleaned copy, the confirmed rule configuration, and an audit log.
    - Report original and retained counts, exclusion rate, rule-level impact, constrained checks, material distribution changes, and remaining quality risks.
 
-Never fabricate data, silently reuse stale data, physically delete the raw source, hide uncertain cases inside a threshold, or claim that a remote response status changed.
+## Updating remote response validity
+
+For WeJot responses, use `survey-data-fetch` first unless the user supplied an authorized current export. Use the exact `surveyCode` and the exact `version` whose data was analyzed; never infer the target from the current conversation/editor or switch to the latest version after analysis.
+
+After the user confirms the exact invalidation list, call `invalidateSurveyAnswers` with the explicit target `surveyCode`, the exact `version` analyzed, and `serials` (the stable display numbers in that version's data). Never pass internal `answerId` values or CSV row positions. The same serial can exist in different versions; missing serials are reported only within the requested version and must never be searched across versions. Report the returned `surveyCode`, `version`, `success`, `statusCode`, `invalidatedCount`, `notFoundSerials` and `unprocessedSerials` faithfully. Existing sample invalidation limits and review deadlines still apply (`statusCode=3` exceeds the limit and `4` exceeds the deadline); explain refusals rather than retrying blindly. No physical deletion occurs.
+
+Never fabricate data, silently reuse stale data, physically delete the raw source, hide uncertain cases inside a threshold, or claim that a remote response status changed without a successful tool result.

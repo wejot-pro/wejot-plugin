@@ -42,8 +42,10 @@ from survey_ui_i18n import (
 
 _EVAL_SHARE_JS = asset_inner_js("eval-share.html")
 
-_ASSESSMENT_CSS_MARKER = "/* ===== 评测脚手架 CSS（generate_assessment.py） ===== */"
-_INJECT_MARKER = "generate_assessment.py 注入"
+_ASSESSMENT_CSS_MARKER = "/* ===== Assessment scaffold CSS (generate_assessment.py) ===== */"
+_ASSESSMENT_CSS_MARKER_ALIASES = ("/* ===== 评测脚手架 CSS（generate_assessment.py） ===== */",)
+_INJECT_MARKER = "generate_assessment.py injected"
+_INJECT_MARKER_ALIASES = ("generate_assessment.py 注入",)
 
 
 def _check_config(config: dict, code2uuid: dict, q_codes: list) -> list:
@@ -66,27 +68,27 @@ def _check_config(config: dict, code2uuid: dict, q_codes: list) -> list:
             for opt, key in (m or {}).items():
                 used.add(key)
                 if key not in types:
-                    warns.append(f"scoring[{code}][{opt}] 指向的类型 '{key}' 在 types 里没定义")
+                    warns.append(f"scoring[{code}][{opt}] references type '{key}', which is not defined in types")
         for k in types:
             if k not in used:
-                warns.append(f"类型 '{k}' 定义了但没有任何选项指向它（永远出不来）")
+                warns.append(f"Type '{k}' is defined but no option references it (it can never be selected)")
         chips = (config.get("intro") or {}).get("chips") or []
         if types and len(chips) < len(types):
             warns.append(
-                f"intro.chips 只列了 {len(chips)} 个，少于 types 的 {len(types)} 个角色——已自动用 types 补全开场页（要自定义请在 intro.chips 列全）"
+                f"intro.chips lists {len(chips)} entries, fewer than the {len(types)} result types; the opening page was completed from types (list every entry in intro.chips to customize it)"
             )
         n_scored = len([c for c in scoring if c in code2uuid])
         if types and n_scored < len(types):
             warns.append(
-                f"只有 {n_scored} 道计分题却有 {len(types)} 个类型，多数类型很难成为结果（建议计分题数 ≥ 类型数，每个类型有足够选项指向）"
+                f"Only {n_scored} scored question(s) for {len(types)} result types; most types may be hard to reach (recommend at least as many scored questions as types, with enough options pointing to each type)"
             )
     else:
         if not (config.get("bands")):
-            warns.append("model=sum 但没有 bands（分档）")
+            warns.append('model=sum requires bands (score ranges)')
         for code, m in scoring.items():
             for opt, sc in (m or {}).items():
                 if not isinstance(sc, (int, float)):
-                    warns.append(f"scoring[{code}][{opt}] 在 sum 模型下应是数字分值，当前是 {sc!r}")
+                    warns.append(f'scoring[{code}][{opt}] must be a numeric score for model=sum; got {sc!r}')
     return warns
 
 
@@ -104,7 +106,7 @@ def _build_overlays(config: dict, header: str = "", *, locale: str | None = None
     sub = h(str(intro.get("sub") or ""))
     header_img = f'<img class="eval-intro-img" src="{h(header, quote=True)}" alt="" />' if header else ""
     return f"""
-  <!-- ===== 评测脚手架·开场页/结果页/翻页钮（generate_assessment.py 注入；样式见 survey-ui.css） ===== -->
+  <!-- ===== Assessment scaffold: opening/result pages and navigation (generate_assessment.py injected; styles in survey-ui.css) ===== -->
 
   <!-- 开场诱饵页 -->
   <div id="eval-intro" class="eval-layer" style="display:none">
@@ -160,7 +162,10 @@ def _build_assessment_css() -> str:
 def _append_assessment_css(work_dir: Path) -> None:
     css_path = work_dir / "survey-ui.css"
     prefix = base_free_css_prefix(css_path.read_text(encoding="utf-8") if css_path.is_file() else "")
-    append_css_marker(work_dir, _ASSESSMENT_CSS_MARKER, _build_assessment_css(), prefix=prefix)
+    append_css_marker(
+        work_dir, _ASSESSMENT_CSS_MARKER, _build_assessment_css(),
+        prefix=prefix, marker_aliases=_ASSESSMENT_CSS_MARKER_ALIASES,
+    )
 
 
 def _build_js(config: dict, code2uuid: dict) -> str:
@@ -174,8 +179,8 @@ def _build_js(config: dict, code2uuid: dict) -> str:
     }
     cfg_json = json.dumps(cfg, ensure_ascii=False)
     return """
-    /* ===== 评测脚手架·逻辑（generate_assessment.py 注入）：开场→逐题→结果。落库/分享由套件自动接管 =====
-       想自定义计分/结果渲染，可改本块；想换 UI 改上方注入的 HTML 或 survey-ui.css。这是默认实现、不是限制。 */
+    /* ===== Assessment scaffold logic (generate_assessment.py injected): opening -> questions -> results. Persistence/sharing is handled by the suite. =====
+       To customize scoring/result rendering, edit this block; for UI changes, edit the injected HTML above or survey-ui.css. This is a default implementation, not a restriction. */
     (function () {
       var EVAL = __EVAL_CONFIG__;
       function byId(id) { return document.getElementById(id); }
@@ -324,7 +329,9 @@ def apply_assessment(html: str, config: dict, html_dir: Path, *, locale: str | N
     elif overlays.strip() not in html:
         html = html.replace('  </div>\n</body>', '  </div>\n' + overlays + '\n</body>', 1)
 
-    html = inject_js_to_survey_ui(html_dir, js, html, marker=_INJECT_MARKER)
+    html = inject_js_to_survey_ui(
+        html_dir, js, html, marker=_INJECT_MARKER, marker_aliases=_INJECT_MARKER_ALIASES,
+    )
     _append_assessment_css(html_dir)
     append_js_asset(html_dir, _EVAL_SHARE_JS, fence_marker="EVAL_SHARE BEGIN")
 
@@ -334,12 +341,12 @@ def apply_assessment(html: str, config: dict, html_dir: Path, *, locale: str | N
 def main() -> int:
     ap = argparse.ArgumentParser(description="Assessment skeleton generator (runs after the free skeleton)")
     ap.add_argument("--html", required=True, help="survey-unified-generate.html generated by generate_free_mode_skeleton.py")
-    ap.add_argument("--config", required=True, help="评测配置 eval_config.json")
-    ap.add_argument("--locale", default=None, help="问卷回答端 UI 文案语种（如 zh-CN / en-US / es-MX）")
+    ap.add_argument("--config", required=True, help='Assessment configuration eval_config.json')
+    ap.add_argument("--locale", default=None, help='Respondent UI locale (e.g. zh-CN / en-US / es-MX)')
     ap.add_argument(
         "--i18n-dict",
         default=None,
-        help="额外语种字典 JSON（{locale: {key: value}}），用于主字典未覆盖的语种（如韩语 ko）；key 清单与示例见 references/i18n-dict.example.json",
+        help='Additional locale dictionary JSON ({locale: {key: value}}) for locales not built in (e.g. Korean ko); see references/i18n-dict.example.json for keys and examples',
     )
     args = ap.parse_args()
 
@@ -357,7 +364,7 @@ def main() -> int:
     try:
         config = json.loads(cfg_path.read_text(encoding="utf-8"))
     except Exception as e:
-        print(f"❌ Failed to parse eval_config.json; create it with an available deterministic JSON writer: {e}")
+        print(f"❌ Failed to parse eval_config.json (recommend generating with execute_code + json.dump): {e}")
         return 1
 
     try:
@@ -372,12 +379,12 @@ def main() -> int:
     nq = len(parse_questions(out))
     print(f"✅ Assessment scaffolding injected (opening/per-question/result-page DOM + scoring JS/CSS), {nq} question(s). Persistence/sharing handled by the EVAL_SHARE suite automatically.")
     if header:
-        print(f"   开场页已用头图：{header}")
+        print(f"   Opening page cover image: {header}")
     if warns:
-        print(f"⚠️ 配置自检发现 {len(warns)} 处可能的问题（不阻断，建议核对 eval_config）：")
+        print(f"⚠️ Config self-check found {len(warns)} potential issue(s) (non-blocking; review eval_config):")
         for w in warns:
             print("   - " + w)
-    print("   下一步：在浏览器/无头渲染确认开场→答题→结果三屏跑通；要调结果文案改 eval_config 重跑即可。")
+    print("   Next: verify opening → answering → results in a browser/headless run; edit eval_config and rerun to change result copy.")
     return 0
 
 

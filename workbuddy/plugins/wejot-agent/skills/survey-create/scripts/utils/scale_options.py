@@ -57,7 +57,7 @@ def validate_scale_option_points(json_q: dict, region: str, uid: str) -> list[st
 
     if len(json_opts) != len(html_pts):
         errors.append(
-            f"{uid} (SCALE) 刻度数量不一致: json={len(json_opts)}, html={len(html_pts)}"
+            f"{uid} (SCALE) scale-item count mismatch: json={len(json_opts)}, html={len(html_pts)}"
         )
         return errors
 
@@ -66,12 +66,12 @@ def validate_scale_option_points(json_q: dict, region: str, uid: str) -> list[st
         expect_title = str(jo.get("title", ""))
         if hs != expect_score:
             errors.append(
-                f"{uid} (SCALE) options[{i}].score 与 data-scale-value 不一致: "
+                f"{uid} (SCALE) options[{i}].score does not match data-scale-value: "
                 f"json={expect_score!r}, html={hs!r}"
             )
         if ht != expect_title:
             errors.append(
-                f"{uid} (SCALE) options[{i}].title 与 HTML 不一致: "
+                f"{uid} (SCALE) options[{i}].title does not match the HTML: "
                 f"json={expect_title!r}, html={ht!r}"
             )
     return errors

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
-报告数据准备脚本。
-从 analysis_results.csv 生成统计摘要，供 Document Skill 生成 HTML 报告使用。
-使用标准库 csv + collections，无需 pandas。
+Prepare report data from analysis_results.csv for an HTML report.
+Uses the standard-library csv and collections modules; pandas is not required.
 """
 
 import argparse
@@ -31,7 +30,7 @@ def generate_report_data(input_file: str, plan_file: str, output_file: str) -> d
     plan_rows, _ = read_csv(plan_file)
 
     if not rows:
-        return {"success": False, "error": "分析结果为空"}
+        return {"success": False, "error": "The analysis results are empty"}
 
     total = len(rows)
     summary = {"total": total, "dimensions": {}}
@@ -66,7 +65,7 @@ def generate_report_data(input_file: str, plan_file: str, output_file: str) -> d
                     "min": round(min(nums), 2),
                     "max": round(max(nums), 2),
                 }
-                # 分箱分布
+                # Distribution by score bucket
                 try:
                     range_str = str(dim.get("options_or_range", "")).strip()
                     if "-" in range_str:
@@ -95,7 +94,7 @@ def generate_report_data(input_file: str, plan_file: str, output_file: str) -> d
 
         summary["dimensions"][col] = dim_stats
 
-    # 典型样例：按第一个 enum 维度分组抽样
+    # Representative examples grouped by the first enum dimension
     examples = []
     enum_cols = [d.get("dimension_name", "").strip() for d in plan_rows if d.get("dimension_type", "").strip() == "enum"]
     if enum_cols:
@@ -110,7 +109,7 @@ def generate_report_data(input_file: str, plan_file: str, output_file: str) -> d
                     if c not in ("id", "content"):
                         example[c] = r.get(c, "")
                 examples.append(example)
-        # 补充更多样例
+        # Fill the remaining example slots
         for r in rows:
             if len(examples) >= 15:
                 break
@@ -123,7 +122,7 @@ def generate_report_data(input_file: str, plan_file: str, output_file: str) -> d
 
     summary["examples"] = examples[:15]
 
-    # 写入输出
+    # Write the output
     output_path = Path(output_file)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -139,10 +138,10 @@ def generate_report_data(input_file: str, plan_file: str, output_file: str) -> d
 
 
 def main():
-    parser = argparse.ArgumentParser(description="生成报告数据")
-    parser.add_argument("--input", required=True, help="analysis_results.csv 路径")
-    parser.add_argument("--plan", required=True, help="analysis_plan.csv 路径")
-    parser.add_argument("--output", required=True, help="report_data.json 输出路径")
+    parser = argparse.ArgumentParser(description="Generate report data")
+    parser.add_argument("--input", required=True, help="path to analysis_results.csv")
+    parser.add_argument("--plan", required=True, help="path to analysis_plan.csv")
+    parser.add_argument("--output", required=True, help="output path for report_data.json")
     args = parser.parse_args()
 
     result = generate_report_data(args.input, args.plan, args.output)

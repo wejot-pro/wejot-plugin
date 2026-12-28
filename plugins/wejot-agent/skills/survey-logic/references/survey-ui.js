@@ -12,9 +12,9 @@
 ;(function () {
   'use strict';
 
-  /* ===== 本地化（由 generate_standard_survey.py 按问卷语种注入） ===== */
+  /* ===== 固定默认文案；每份问卷的覆盖配置位于业务逻辑扩展区 ===== */
   /*__SURVEY_UI_I18N_BEGIN__*/
-  const SURVEY_UI_I18N = {
+  const DEFAULT_SURVEY_UI_I18N = {
     "continue": "继续",
     "submit": "提交问卷",
     "minSelect": "第{n}题最少选{m}项",
@@ -36,8 +36,16 @@
     "otherLabels": ["其它", "其他"]
   }
   /*__SURVEY_UI_I18N_END__*/
+  let surveyUiMessages = DEFAULT_SURVEY_UI_I18N
+  let surveyInitialized = false
+  // Per-survey configuration is applied synchronously from the extension region.
+  // Initialization waits for the complete script so its first render uses these messages.
+  function configure(config) {
+    if (surveyInitialized) throw new Error('Survey configuration must precede initialization')
+    surveyUiMessages = Object.assign({}, DEFAULT_SURVEY_UI_I18N, config && config.messages)
+  }
   function _suiT(key, params) {
-    let msg = (SURVEY_UI_I18N && SURVEY_UI_I18N[key] != null) ? SURVEY_UI_I18N[key] : ''
+    let msg = (surveyUiMessages && surveyUiMessages[key] != null) ? surveyUiMessages[key] : ''
     if (params) {
       Object.keys(params).forEach(function (k) {
         msg = String(msg).replace(new RegExp('\{' + k + '\}', 'g'), params[k])
@@ -62,12 +70,16 @@
       }
     }
     // 预览态下接收宿主页的 scrollTo 指令，支持跨页跳转
-    if (e.data && e.data.action === 'scrollTo' && e.data.selector) {
-      if (window._surveyPagination && window._surveyPagination.scrollToQuestion) {
-        window._surveyPagination.scrollToQuestion(e.data.selector)
-      } else {
-        const el = document.querySelector(e.data.selector)
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    if (e.data && e.data.action === 'scrollTo' && e.data.selector && e.source === window.parent) {
+      try {
+        if (window._surveyPagination && typeof window._surveyPagination.scrollToQuestion === 'function') {
+          window._surveyPagination.scrollToQuestion(e.data.selector)
+        } else {
+          const el = document.querySelector(e.data.selector)
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }
+      } catch (error) {
+        console.error('[survey-ui] Failed to locate the survey outline item', error)
       }
     }
     // 宿主页跨域时无法直接操作 iframe DOM，由 iframe 内部执行按钮抖动
@@ -184,7 +196,6 @@
     }
   }
 
-
   /* ===== Click handler ===== */
   function bindSurveyClick() {
     const sh = document.querySelector('.sh')
@@ -289,7 +300,7 @@
   })
 
   /* ===== Pagination (static: initialized once, never rebuilt) ===== */
-  ;(function () {
+  function initPagination() {
     const wrap = document.querySelector('.sh')
     if (!wrap) return
 
@@ -448,8 +459,9 @@
           // 最少/最多输入字数,给出具体提示并定位到本题,而不是等服务端返回
           const ta = q.querySelector('textarea, input[data-input-type="text"], [data-input-type="text"]')
           if (!ta) return
-          const textVal = ta.value.trim()
-          answered = textVal.length > 0
+          const rawVal = ta.value
+          const trimmedVal = rawVal.trim()
+          answered = trimmedVal.length > 0
           if (!isRequired && !answered) {
             q.classList.remove('question-error')
             return
@@ -459,10 +471,10 @@
             const numStr = numEl ? numEl.textContent.trim() : ''
             const minL = parseInt(q.getAttribute('data-min-length') || ta.dataset.minLength || '0', 10)
             const maxL = parseInt(q.getAttribute('data-max-length') || ta.dataset.maxLength || '0', 10)
-            if (minL > 0 && textVal.length < minL) {
+            if (minL > 0 && trimmedVal.length < minL) {
               answered = false
               if (!msg) msg = _suiT('minInput', { n: numStr, m: minL })
-            } else if (maxL > 0 && textVal.length > maxL) {
+            } else if (maxL > 0 && rawVal.length > maxL) {
               answered = false
               if (!msg) msg = _suiT('maxInput', { n: numStr, m: maxL })
             }
@@ -512,6 +524,34 @@
       }, 2500)
     }
 
+    function enforceTextMaxLength(ta) {
+      if (!ta) return
+      const isTextInput = ta.tagName === 'TEXTAREA' || (ta.tagName === 'INPUT' && ta.getAttribute('data-input-type') === 'text')
+      if (!isTextInput) return
+      const q = ta.closest('.q')
+      if (!q) return
+      const qType = q.getAttribute('data-question-type')
+      if (qType !== '1' && qType !== '3') return
+      const maxL = parseInt(q.getAttribute('data-max-length') || ta.dataset.maxLength || '0', 10)
+      if (!(maxL > 0) || ta.value.length <= maxL) return
+      const cut = ta.value.slice(0, maxL)
+      ta.value = cut
+      const numEl = q.querySelector('[data-q-number]')
+      const numStr = numEl ? numEl.textContent.trim() : ''
+      toast(_suiT('maxInput', { n: numStr, m: maxL }))
+      try {
+        ta.setSelectionRange(cut.length, cut.length)
+      } catch (err) {}
+      if (typeof window.saveAnswerLocal === 'function') {
+        window.saveAnswerLocal(
+          q.getAttribute('data-question-uuid'),
+          Number(q.getAttribute('data-question-type')),
+          cut
+        )
+      }
+      updateProgress()
+    }
+
     // 实时拦截 checkbox 超额勾选:勾选导致 checked 数超过 data-max-choices 时
     // 立即撤销本次勾选并 toast 提示,避免用户走到下一页才发现。
     // 注册在 capture 阶段并 stopImmediatePropagation,先于 survey-bridge 的 change 监听执行,
@@ -554,31 +594,18 @@
     }
 
     // 实时拦截文本题超过最多字数的输入:保留合法前缀并立即 toast 提示,
-    // 避免用户一直输入到提交时才收到"最多输入N字"的报错
+    // 避免用户一直输入到提交时才收到"最多输入N字"的报错。
+    // 组合输入过程中不截断;选词结束(compositionend)再截一次,避免打断中文输入法。
     if (wrap && !wrap._surveyTextMaxBound) {
       wrap._surveyTextMaxBound = true
       wrap.addEventListener('input', e => {
         if (document.body.classList.contains('wj-edit-mode')) return
-        const ta = e.target
-        if (!ta) return
-        const isTextInput = ta.tagName === 'TEXTAREA' || (ta.tagName === 'INPUT' && ta.getAttribute('data-input-type') === 'text')
-        if (!isTextInput) return
-        const q = ta.closest('.q')
-        if (!q) return
-        const qType = q.getAttribute('data-question-type')
-        if (qType !== '1' && qType !== '3') return
         if (e.isComposing) return
-        const maxL = parseInt(q.getAttribute('data-max-length') || ta.dataset.maxLength || '0', 10)
-        if (maxL > 0 && ta.value.length > maxL) {
-          const cut = ta.value.slice(0, maxL)
-          ta.value = cut
-          const numEl = q.querySelector('[data-q-number]')
-          const numStr = numEl ? numEl.textContent.trim() : ''
-          toast(_suiT('maxInput', { n: numStr, m: maxL }))
-          try {
-            ta.setSelectionRange(cut.length, cut.length)
-          } catch (err) {}
-        }
+        enforceTextMaxLength(e.target)
+      }, true)
+      wrap.addEventListener('compositionend', e => {
+        if (document.body.classList.contains('wj-edit-mode')) return
+        enforceTextMaxLength(e.target)
       }, true)
     }
 
@@ -631,7 +658,7 @@
     window._surveyPagination = { show, scrollToQuestion, refresh: refreshPagination }
 
     show(0)
-  })()
+  }
 
   /* ===== Upload UI Renderer (moved from survey-bridge.js so LLM can customize preview styles) ===== */
   function escapeHtml(text) {
@@ -767,7 +794,6 @@
           questionType: qType,
           uuid,
           domIndex: el.getAttribute('data-editor-index') || '',
-          logicVisible: el.getAttribute('data-logic-visible') !== 'false',
           options,
         })
       }
@@ -784,6 +810,9 @@
   }
 
   function initSurvey() {
+    if (surveyInitialized) return
+    surveyInitialized = true
+    initPagination()
     bindSurveyClick()
     bindMatrixStickyHeaders()
     document.body.classList.add('loaded')
@@ -803,11 +832,6 @@
     }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initSurvey)
-  } else {
-    initSurvey()
-  }
 
   /* ===== SurveyRuntime high-level APIs ===== */
   const _userLogicRegistry = []
@@ -901,7 +925,6 @@
     if (window._surveyPagination && typeof window._surveyPagination.refresh === 'function') {
       window._surveyPagination.refresh()
     }
-    sendOutlineInit()
   }
 
   function setQuestionContent(uuid, content) {
@@ -1647,7 +1670,7 @@
 
   function _isOtherSchemaLabel(label) {
     const normalized = String(label || '').trim().replace(/\s+/g, '')
-    const otherLabels = (SURVEY_UI_I18N && SURVEY_UI_I18N.otherLabels) || ['其它', '其他']
+    const otherLabels = (surveyUiMessages && surveyUiMessages.otherLabels) || ['其它', '其他']
     return otherLabels.some(label => normalized.indexOf(label) === 0)
   }
 
@@ -2432,6 +2455,7 @@
   }
 
   window.SurveyRuntime = {
+    configure,
     registerUserLogic,
     setLogicQuestionVisibility,
     onLogicAnswerChange,
@@ -2452,11 +2476,18 @@
     disableLocalDraftResume,
     clearLocalDraft,
   }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initSurvey, { once: true })
+  } else if (typeof queueMicrotask === 'function') {
+    queueMicrotask(initSurvey)
+  } else {
+    setTimeout(initSurvey, 0)
+  }
 })()
 
 // ===== 只读基座结束（SURVEY_UI_INFRA_END）— 下方为 LLM 可编辑区 =====
 
-// ==================== 业务逻辑扩展区 BEGIN ====================
+// ==================== Business logic extension area BEGIN ====================
 // 强制规则：只能在此 BEGIN 与 END 标记之间编写代码，区域外禁止插入任何内容。
 // 本区使用 window.SurveyRuntime.registerUserLogic() 注册业务逻辑；registerUserLogic 只登记回调，
 // 基座会在初始化完成且当前脚本执行栈退出后的 microtask（不支持时为 macrotask）中统一执行。
@@ -2490,4 +2521,4 @@ window.SurveyRuntime.registerUserLogic(function() {
   // [在此行下方编写业务逻辑代码]
 
 })
-// ==================== 业务逻辑扩展区 END ====================
+// ==================== Business logic extension area END ====================

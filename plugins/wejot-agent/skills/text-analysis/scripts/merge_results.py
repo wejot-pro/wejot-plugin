@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
-批量分析结果合并脚本。
-将所有 batch_result.csv 合并为一份 analysis_results.csv。
-使用标准库 csv，无需 pandas。
+Merge all batch_result.csv files into analysis_results.csv.
+Uses the standard-library csv module; pandas is not required.
 """
 
 import argparse
@@ -13,15 +12,15 @@ from pathlib import Path
 
 
 def merge_results(results_dir: str, output_file: str) -> dict:
-    """合并所有 batch result 文件。"""
+    """Merge all batch result files."""
     results_path = Path(results_dir)
     if not results_path.exists():
-        return {"success": False, "error": f"结果目录不存在: {results_dir}"}
+        return {"success": False, "error": f"Results directory does not exist: {results_dir}"}
 
-    # 查找所有 batch_*_result.csv 文件
+    # Find all batch_*_result.csv files
     result_files = sorted(results_path.glob("batch_*_result.csv"))
     if not result_files:
-        return {"success": False, "error": f"在 {results_dir} 中未找到 batch_result 文件"}
+        return {"success": False, "error": f"No batch_result files found in {results_dir}"}
 
     all_rows = []
     headers = None
@@ -36,16 +35,16 @@ def merge_results(results_dir: str, output_file: str) -> dict:
                 rows = list(reader)
                 all_rows.extend(rows)
         except Exception as e:
-            errors.append(f"读取 {f.name} 失败: {e}")
+            errors.append(f"Failed to read {f.name}: {e}")
 
     if not all_rows:
-        return {"success": False, "error": "所有文件读取失败", "details": errors}
+        return {"success": False, "error": "Failed to read all files", "details": errors}
 
-    # 确保输出目录存在
+    # Ensure the output directory exists
     output_path = Path(output_file)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # 写入合并结果
+    # Write the merged result
     with open(output_file, "w", encoding="utf-8-sig", newline="") as fp:
         writer = csv.DictWriter(fp, fieldnames=headers)
         writer.writeheader()
@@ -61,9 +60,9 @@ def merge_results(results_dir: str, output_file: str) -> dict:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="合并批量分析结果")
-    parser.add_argument("--results-dir", required=True, help="batch result 文件所在目录")
-    parser.add_argument("--output", required=True, help="合并后的输出文件路径")
+    parser = argparse.ArgumentParser(description="Merge batch analysis results")
+    parser.add_argument("--results-dir", required=True, help="directory containing the batch result files")
+    parser.add_argument("--output", required=True, help="output file path for the merged result")
     args = parser.parse_args()
 
     result = merge_results(args.results_dir, args.output)

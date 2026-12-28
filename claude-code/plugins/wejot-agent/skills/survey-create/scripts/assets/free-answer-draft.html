@@ -1,15 +1,22 @@
 <script>
 /* ===== FREE_ANSWER_DRAFT BEGIN =====
-   自由模式：同机 localStorage 答案草稿（默认开）。只恢复 state.answers + DOM，不自动翻页。
-   可选停页：翻页时 window.notifyFreeDraftPage(n)；并设
+   Free mode: same-device localStorage answer draft. It is off by default and is enabled only when
+   window.SURVEY_FREE_ANSWER_DRAFT_DEFAULT = true is set in survey-ui.js.
+   It restores state.answers + DOM only and does not navigate to the saved page automatically.
+   Optional page resume: call window.notifyFreeDraftPage(n) during navigation and set
    window.onFreeDraftPageRestore = function (page) { yourShowPage(page); };
-   禁止在 LLM 区再手写一套 answers 的 localStorage。
+   Do not implement another answers localStorage flow in the LLM custom area.
    ===== */
 (function () {
   'use strict';
 
-  // 与标准模式 SURVEY_LOCAL_DRAFT_DEFAULT 分开；false = 关闭本卷答案草稿
-  if (window.SURVEY_FREE_ANSWER_DRAFT_DEFAULT === false) return;
+  // Separate from the standard-mode switch; only an explicit true enables free-mode drafts.
+  if (window.SURVEY_FREE_ANSWER_DRAFT_DEFAULT !== true) {
+    // Keep the public hooks safe to call even while drafts are disabled.
+    if (typeof window.notifyFreeDraftPage !== 'function') window.notifyFreeDraftPage = function () {};
+    if (typeof window.clearFreeAnswerDraft !== 'function') window.clearFreeAnswerDraft = function () {};
+    return;
+  }
   if (typeof state === 'undefined' || !state) return;
 
   var KEY = null;
@@ -56,6 +63,9 @@
   }
 
   function clearDraft() {
+    // A retake click may already have scheduled a write in the capture listener.
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
     try {
       localStorage.removeItem(KEY || defaultKey());
     } catch (e) {}

@@ -1,7 +1,7 @@
-# Questionnaire Logic Examples
+# Survey Logic Examples
 
 This file only provides minimal implementation forms. Before use, you MUST verify UUIDs, question types, and
-`data-option-value` against the current questionnaire HTML; the `Qn_UUID`, `Qn_OPT_n` in the examples are placeholder names.
+`data-option-value` against the current survey HTML; the `Qn_UUID`, `Qn_OPT_n` in the examples are placeholder names.
 
 The underlying functions like `SurveyDataBridge` and `saveAnswerLocal` are implemented in the externally linked
 `survey-bridge.js`. That file is large and is a private implementation; downloading, reading it fully, or relying on its internal fields is forbidden;
@@ -14,7 +14,7 @@ the normalized result of `getSelectedQuestionItems()`; don't read the un-promise
 
 ### 1.0 Initialization order
 
-`registerUserLogic()` itself only puts the callback into the registry; it doesn't execute synchronously. During initialization, `runUserLogic()` is called uniformly in a microtask after the current script finishes executing (falls back to a macrotask when microtasks are unsupported). Therefore, a reviewer must judge whether the "first callback actual execution point" is later than the `let`/`const` initialization — you cannot conclude TDZ merely because the state declaration sits after the registration call. Inside the callback, still declare and initialize the state the updaters depend on (signatures, derived answers, caches) first, then run the first full recompute; only when an execution path really reads a variable before initialization does a `ReferenceError` fire.
+`registerUserLogic()` itself only puts the callback into the registry; it doesn't execute synchronously. The base waits for the complete script and DOM readiness before initializing pagination/UI, then calls `runUserLogic()` in a microtask (falls back to a macrotask when microtasks are unsupported). Keep the generator-maintained `SURVEY_UI_CONFIG_BEGIN/END` configuration block intact; its `SurveyRuntime.configure(...)` call runs synchronously outside business callbacks. Therefore, the reviewer must judge whether the "first callback actual execution point" is later than the `let`/`const` initialization — you cannot conclude TDZ merely because the state declaration sits after the registration call. Inside the callback, still declare and initialize the state the updaters depend on (signatures, derived answers, caches) first, then run the first full recompute; only when an execution path really reads a variable before initialization does a `ReferenceError` fire.
 
 ```javascript
 let lastSignature = null
@@ -332,8 +332,8 @@ if (!result.ok) console.warn('canonical dynamic items failed', result)
 
 ### 1.10 Screening termination submit
 
-When a termination condition is hit, don't call `submitSurvey()` directly. Use `terminateSurvey` to explicitly keep the screening questions
-and hide the remaining required questions.
+When a termination condition is hit, don't call `submitSurvey()` directly. Use `terminateSurvey` to explicitly keep the screening questions,
+hide the remaining required questions.
 `SCREENING_QUESTION_UUIDS_TO_KEEP` is a placeholder and must be defined per the current
 termination branch's submit contract; you can't assume only the triggering question is kept.
 

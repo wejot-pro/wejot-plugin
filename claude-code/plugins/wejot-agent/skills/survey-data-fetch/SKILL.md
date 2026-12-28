@@ -22,27 +22,29 @@ When the user mentions previous versions, call `getSurveyVersionOverview(surveyC
 
 ## Step 1 — Preview
 
-Call `getSurveyChatPreview(surveyCode, version?)`.
+Call `getSurveyChatPreview(surveyCode, version?, include_invalid?)` with the explicit target `surveyCode`.
 
-- `version` omitted → latest version for the survey code.
-- Record: `survey_id`, `survey_code`, `version`, `total_answer_count`, `has_answer_data`, `freshness`, `status`. Counts and schema refer to the selected version.
+- `version` omitted → latest version for the survey code; pass an exact positive version when the user asks for historical data.
+- `include_invalid` defaults to `false`; pass `true` only when the user explicitly wants invalid submitted answers included.
+- Record: `survey_id`, `survey_code`, `version`, `total_answer_count`, `valid_answer_count`, `invalid_answer_count`, `has_answer_data`, `freshness`, `status`. Counts and schema refer to the selected version and validity scope.
 - Use `questions` and `answer_sample` to understand column semantics before analysis.
 - `status=NO_QUESTIONS` or empty schema → stop; do not invent fields.
 
 ## Step 2 — Start export
 
-Call `startSurveyResponseExport(surveyCode, version?, batch_size?, fetch_latest?)`.
+Call `startSurveyResponseExport(surveyCode, version?, batch_size?, fetch_latest?, include_invalid?)` with the explicit target `surveyCode`.
 
 - **`fetch_latest` defaults to `false`**: reuses an existing RUNNING/COMPLETED job when freshness matches.
 - To force a fresh snapshot before analysis, **explicitly pass `fetch_latest=true`**.
-- Record: `job_id`, `reused`, `total_answer_count`, `freshness`, `has_more`, `first_batch`.
+- `include_invalid` defaults to `false`; keep it fixed for the whole job and state the job's actual validity scope.
+- Record: `job_id`, `reused`, `survey_code`, `version`, `total_answer_count`, `freshness`, `has_more`, `first_batch`.
 - If `message` indicates no submitted responses (`total_answer_count=0`), treat as a valid empty result.
 
 ## Step 3 — Poll and download
 
 While `has_more=true`, call `pollSurveyResponseExport(surveyCode, job_id, after_batch_no, limit?)`. Use the same `surveyCode` as in the start call.
 
-- Download each batch from the returned `answers_csv.oss_url`; the response does not contain inline CSV.
+- Download each batch from the returned `answers_csv.ossUrl` field exactly as returned; the response does not contain inline CSV. Keep the same explicit `surveyCode` as in the start call.
 - Format: **ORIGINAL wide-table CSV** (same as user export), not nested JSON answers arrays.
 - Label local copies with `job_id`, `batch_no`, `serial_from`/`serial_to`, and `freshness.snapshot_at`.
 
