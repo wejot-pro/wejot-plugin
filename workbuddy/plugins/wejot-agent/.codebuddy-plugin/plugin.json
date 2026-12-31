@@ -1,6 +1,6 @@
 {
   "name": "wejot-agent",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Design, create, revise, validate, and submit WeJot surveys and AI interviews; retrieve, clean, and analyze response data with specialized logic and components.",
   "author": {
     "name": "WeJot"

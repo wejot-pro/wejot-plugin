@@ -17,7 +17,7 @@
       }
     }
   },
-  "version": "1.0.3",
+  "version": "1.0.4",
   "minWorkbuddyVersion": "5.5.6",
   "examples_zh": [
     "帮我创建一份填答式员工满意度问卷，题目你自行设计，直接发布",

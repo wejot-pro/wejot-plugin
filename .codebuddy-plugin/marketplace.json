@@ -9,7 +9,7 @@
       "name": "wejot-agent",
       "source": "./workbuddy/plugins/wejot-agent",
       "description": "Design, create, revise, validate, and submit WeJot surveys and AI interviews; retrieve, clean, and analyze response data with specialized logic and components.",
-      "version": "0.1.5"
+      "version": "0.1.6"
     }
   ]
 }
