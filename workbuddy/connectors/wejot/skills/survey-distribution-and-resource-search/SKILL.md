@@ -15,15 +15,13 @@ Report `success=false` errors honestly. For AI interviews, relay `interviewBalan
 
 ## Resource search
 
-`searchWorkspaceResources(resourceType, keyword?, pageNum?, pageSize?)` searches saved names in the current user's personal workspace. `resourceType` is `CONVERSATION`, `FILE`, or `SURVEY`; `FILE` means registered Agent exports only. It matches saved names only, not messages, questions, or file contents. Start at `pageNum=1`; default `pageSize=20`, maximum 20; while `hasMore=true`, continue with the next page and deduplicate by `conversationId`, `fileId`, or `surveyCode`. Results have no `total`. Every item includes `createdAt` and `updatedAt` (ISO-8601 UTC), and results are sorted newest first by updated time.
+`searchWorkspaceResources(resourceType, keyword?, pageNum?, pageSize?)` searches saved names in the current user's personal workspace. `resourceType` is `CONVERSATION`, `FILE`, or `SURVEY`; `FILE` means registered Agent exports only. It matches saved names only, not messages, questions, or file contents. Start at `pageNum=1`; default `pageSize=20`, maximum 20; while `hasMore=true`, continue with the next page and deduplicate conversations by `conversationUrl`, files by `fileId`, and surveys by `surveyCode`. Results have no `total`. Every item includes `createdAt` and `updatedAt` (ISO-8601 UTC), and results are sorted newest first by updated time.
 
-- `SURVEY` results include `surveyCode`, `surveyId`, `version`, `surveyKind`, and optional `externalTaskId`, but no `editor_url`. To open one, call `getSurveyAssets(surveyCode)` and open its `editor_url` in the host's built-in browser.
-- `CONVERSATION` results include `conversationId` and `name`; there is no direct conversation deep link, so do not invent or promise one.
-- `FILE` results may include `downloadUrl`; return it as given.
-- For an external-link placeholder, use `externalTaskId`; when the user wants to open it, use `getExternalLinkTaskPageUrl(externalTaskId)` per `external-survey-distribution` and open it in the host's built-in browser.
-- Show `conversationId` and `conversationName` only when `canOpenConversation=true`. If ambiguous names affect the action, ask the user which resource they mean.
-
-This is an agent-side lookup tool; do not send the user to a Web search page.
+- `CONVERSATION` results contain `name` and the authoritative `conversationUrl`. Open that URL directly in the host's built-in browser for the user. Do not display, request, or invent a separate `conversationId`.
+- `SURVEY` ordinary/AI interview results contain `surveyCode`, `version`, `surveyKind`, and the authoritative `editorUrl`, but no `surveyId`. Open `editorUrl` directly in the host's built-in browser; do not call `getSurveyAssets` merely to obtain an edit entry. When `canOpenConversation=true`, `conversationUrl` is the visible source conversation link and may be used to locate that chat; never fabricate a source conversation.
+- External-link placeholder results contain `externalTaskId` and no `editorUrl`. Never show `externalTaskId` directly to the user. Only when the user asks to open the task page, pass it to `getExternalLinkTaskPageUrl(externalTaskId)` and open the returned task-page URL in the host's built-in browser.
+- `FILE` results contain `fileId`, `name`, `originalName`, `contentType`, and `downloadUrl` when provided. `conversationId` and `conversationName` are source information available only when `canOpenConversation=true`; FILE results do not include `conversationUrl`.
+- If names are ambiguous, ask which resource the user means. Search itself does not grant copying, QR distribution, or an edit URL for files.
 
 ## Web share view
 
